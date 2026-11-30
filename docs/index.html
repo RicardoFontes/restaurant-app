@@ -50,6 +50,15 @@
     <input id="q" type="search" placeholder="Search name, type, tags, notes, address…" autocomplete="off" aria-label="Search restaurants">
     <button class="filters-toggle" id="ftoggle" aria-expanded="false" type="button">Filters</button>
   </div>
+  <div class="near" id="nearBar">
+    <button type="button" id="nearBtn" aria-pressed="false">Near me</button>
+    <span class="range" id="nearRange" hidden>
+      <label for="radius">Within</label>
+      <input type="range" id="radius" min="1" max="50" step="1" value="5">
+      <span id="radiusOut">5 km</span>
+    </span>
+    <span class="small" id="nearMsg"></span>
+  </div>
   <div class="layout">
     <aside id="filters" aria-label="Filters"></aside>
     <main>
@@ -60,6 +69,7 @@
           <label for="sort">Sort</label>
           <select id="sort">
             <option value="list">List order</option>
+            <option value="distance" id="sortDistance" hidden>Nearest first</option>
             <option value="name">Name</option>
             <option value="rating">Rating, high first</option>
             <option value="reviews">Most reviewed</option>

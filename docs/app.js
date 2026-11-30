@@ -7,6 +7,8 @@
 
   let me = null, list = null, places = [], extras = {};
   let editing = null, query = "", minRating = null;
+  let here = null, radiusKm = 5;   // "near me": the device's position and the chosen radius
+  try { const r = parseInt(localStorage.getItem("radiusKm"), 10); if (r >= 1 && r <= 50) radiusKm = r; } catch {}
   const sel = { Type: new Set(), Tags: new Set(), Price: new Set(), Visited: new Set() };
 
   function show(view){ ["loginView","setupView","mainView"].forEach(v => $("#"+v).hidden = v !== view); }
@@ -91,9 +93,17 @@
         tags: [...new Set([...(g.google_tags || []), ...(x.tags || [])].map(t => t.toLowerCase()))],
         notes: x.notes || "", phone: x.phone || g.phone || "", website: x.website || g.website || "",
         address: g.address || "", lat: g.lat, lng: g.lng, visited: !!x.visited, g, x,
+        dist: here && g.lat != null && g.lng != null ? kmBetween(here, { lat: g.lat, lng: g.lng }) : null,
       };
     });
   }
+  function kmBetween(a, b){
+    const R = 6371, rad = d => d * Math.PI / 180;
+    const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+    const h = Math.sin(dLat/2)**2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng/2)**2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  const fmtKm = d => d < 1 ? `${Math.round(d*1000/10)*10} m` : `${d < 10 ? d.toFixed(1) : Math.round(d)} km`;
   const valuesOf = (p,k) => k==="Type" ? [p.type] : k==="Tags" ? p.tags : k==="Price" ? [p.price] : k==="Visited" ? [p.visited ? "Visited" : "Not yet"] : [];
   function matches(p, skip){
     if (query){
@@ -102,6 +112,7 @@
     }
     for (const k in sel){ if (k===skip || !sel[k].size) continue; if (!valuesOf(p,k).some(v => v && sel[k].has(v))) return false; }
     if (skip!=="Rating" && minRating!=null && !(p.rating >= minRating)) return false;
+    if (here && !(p.dist != null && p.dist <= radiusKm)) return false;
     return true;
   }
 
@@ -144,7 +155,7 @@
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}%20${p.lat},${p.lng}`
       : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address ? p.name+", "+p.address : p.name)}`;
     const site = /^https:\/\//i.test(p.website) ? p.website : (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(p.website) ? "https://"+p.website : "");
-    const sub = [p.type, p.rating ? `<span class="star">★</span> ${p.rating.toFixed(1)}${p.reviews ? ` (${p.reviews.toLocaleString()})` : ""}` : "", esc(p.price)].filter(Boolean).map(s => s === p.type ? esc(s) : s).join(" · ");
+    const sub = [p.type, p.rating ? `<span class="star">★</span> ${p.rating.toFixed(1)}${p.reviews ? ` (${p.reviews.toLocaleString()})` : ""}` : "", esc(p.price), p.dist != null ? `<span class="dist">${fmtKm(p.dist)} away</span>` : ""].filter(Boolean).map(s => s === p.type ? esc(s) : s).join(" · ");
     let h = `<article class="place">
       <div class="top"><div><h2>${esc(p.name)}${p.visited ? '<span class="visited">Visited</span>' : ""}</h2><div class="sub">${sub}</div></div>
       <div class="actions"><button class="link" data-edit="${esc(p.key)}" type="button">${editing===p.key ? "Close" : "Edit"}</button><a href="${maps}" target="_blank" rel="noopener">Maps ↗</a></div></div>`;
@@ -171,9 +182,10 @@
     const el = $("#list");
     const rows = all.filter(p => matches(p));
     const sk = $("#sort").value;
-    rows.sort(sk==="rating" ? (a,b) => (b.rating||0)-(a.rating||0) : sk==="reviews" ? (a,b) => b.reviews-a.reviews : sk==="name" ? (a,b) => a.name.localeCompare(b.name) : (a,b) => a.position-b.position);
+    rows.sort(sk==="rating" ? (a,b) => (b.rating||0)-(a.rating||0) : sk==="reviews" ? (a,b) => b.reviews-a.reviews : sk==="distance" ? (a,b) => (a.dist ?? 1e9)-(b.dist ?? 1e9) : sk==="name" ? (a,b) => a.name.localeCompare(b.name) : (a,b) => a.position-b.position);
     $("#count").textContent = all.length ? `${rows.length} of ${all.length} places` : "";
     $("#clear").hidden = !(query || minRating!=null || Object.values(sel).some(s => s.size));
+    if (here && !rows.length && all.length){ el.innerHTML = `<div class="empty"><h2>Nothing within ${radiusKm} km</h2>Move the slider to search a wider area.</div>`; return; }
     if (!all.length){ el.innerHTML = `<div class="empty"><h2>Your restaurants are on their way</h2>The first read of your Google Maps list usually takes up to 30 minutes. This page checks for them every minute.</div>`; return; }
     if (!rows.length){ el.innerHTML = `<div class="empty"><h2>No matches</h2>Try removing a filter or a search word.</div>`; return; }
     el.innerHTML = rows.map(placeHtml).join("");
@@ -199,6 +211,32 @@
     const { error } = await sb.from("extras").upsert(row);
     if (error){ btn.disabled = false; btn.textContent = "Save"; $("#f-msg").textContent = "Couldn't save. Check your connection and try again."; return; }
     extras[key] = row; editing = null; render();
+  });
+
+  // ---------- near me ----------
+  function setRadius(v){ radiusKm = v; $("#radius").value = v; $("#radiusOut").textContent = `${v} km`; try { localStorage.setItem("radiusKm", v); } catch {} }
+  setRadius(radiusKm);
+  $("#radius").addEventListener("input", e => { setRadius(parseInt(e.target.value, 10)); render(); });
+  $("#nearBtn").addEventListener("click", () => {
+    const btn = $("#nearBtn"), msg = $("#nearMsg");
+    if (here){ // turn off
+      here = null; btn.setAttribute("aria-pressed", "false"); btn.textContent = "Near me";
+      $("#nearRange").hidden = true; $("#sortDistance").hidden = true; msg.textContent = "";
+      if ($("#sort").value === "distance") $("#sort").value = "list";
+      render(); return;
+    }
+    if (!navigator.geolocation){ msg.textContent = "This browser can't share your location."; return; }
+    btn.disabled = true; btn.textContent = "Finding you…"; msg.textContent = "";
+    navigator.geolocation.getCurrentPosition(pos => {
+      here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      btn.disabled = false; btn.setAttribute("aria-pressed", "true"); btn.textContent = "Near me ✓";
+      $("#nearRange").hidden = false; $("#sortDistance").hidden = false; $("#sort").value = "distance";
+      if (!places.some(p => p.lat != null)) msg.textContent = "Your places don't have map positions yet. They'll appear after the next update.";
+      render();
+    }, err => {
+      btn.disabled = false; btn.textContent = "Near me";
+      msg.textContent = err.code === 1 ? "Location is blocked. Allow location for this site in your browser settings, then try again." : "Couldn't find your location. Try again.";
+    }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 });
   });
 
   // ---------- wiring ----------

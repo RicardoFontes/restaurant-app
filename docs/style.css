@@ -84,3 +84,9 @@ form.edit .check input{accent-color:var(--accent);width:18px;height:18px}
 .card .msg{font-size:13px;color:var(--warn);min-height:1em}
 .hdr-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .addr{color:var(--muted)}
+
+.near{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:-2px 0 14px}
+.near #nearBtn[aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.near .range{min-width:220px;flex:0 1 320px}
+.near .small{font-size:13px;color:var(--warn)}
+.dist{color:var(--accent);font-weight:600}
