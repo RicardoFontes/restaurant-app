@@ -7,7 +7,7 @@
 //   4.1(692)            <- rating (reviews), sometimes "· €10–20"
 //   Restaurant          <- type of place
 //   #datenight #outdoor <- optional note on the place
-const RATING = /^(\d[.,]\d)\s*\(([\d.,\s]+)\)\s*(?:·\s*(.+))?$/;
+const RATING = /^(\d[.,]\d)\s*(?:\(([\d.,\s]+)\))?\s*(?:·\s*(.+))?$/;
 const NOISE = /^(Save|Share|Saved|Recents|Get app|Search Google Maps|Collapse side panel|Shared list|Partilhar|Guardar)$/i;
 
 export function placeKey(name) {
@@ -36,7 +36,7 @@ export function parseList(raw) {
     const l = body[k], m = l.match(RATING);
     if (m && cur && cur._s === "name") {
       cur.rating = parseFloat(m[1].replace(",", "."));
-      cur.reviews = parseInt(m[2].replace(/[.,\s]/g, ""), 10);
+      cur.reviews = m[2] ? parseInt(m[2].replace(/[.,\s]/g, ""), 10) : null;
       if (m[3] && /[€$£]/.test(m[3])) cur.price = m[3].trim();
       cur._s = "rating"; continue;
     }

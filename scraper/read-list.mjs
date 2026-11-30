@@ -91,7 +91,9 @@ async function readDetails(page, name) {
       return a.startsWith(prefix) ? a.slice(prefix.length).trim() : null;
     };
     const site = document.querySelector('a[data-item-id="authority"]') || document.querySelector('a[aria-label^="Website:"]');
+    const rev = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute("aria-label")).find(a => /^[\d.,\s]+ reviews?$/i.test(a || ""));
     return {
+      reviews: rev ? parseInt(rev.replace(/[^\d]/g, ""), 10) : null,
       address: label('button[data-item-id="address"]', "Address:"),
       phone: label('button[data-item-id^="phone"]', "Phone:"),
       website: site?.href || null,
@@ -109,7 +111,9 @@ async function readOne(page, url, needDetails) {
   for (const p of parsed.places) {
     if (!needDetails(p)) continue;
     try {
-      Object.assign(p, await readDetails(page, p.name));
+      const d = await readDetails(page, p.name);
+      if (d.reviews == null) delete d.reviews;
+      Object.assign(p, d);
       p.details_at = new Date().toISOString();
       log(`  details: ${p.name}`);
     } catch (e) {

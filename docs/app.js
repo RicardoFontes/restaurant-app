@@ -144,7 +144,7 @@
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}%20${p.lat},${p.lng}`
       : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address ? p.name+", "+p.address : p.name)}`;
     const site = /^https:\/\//i.test(p.website) ? p.website : (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(p.website) ? "https://"+p.website : "");
-    const sub = [p.type, p.rating ? `<span class="star">★</span> ${p.rating.toFixed(1)} (${p.reviews.toLocaleString()})` : "", esc(p.price)].filter(Boolean).map(s => s === p.type ? esc(s) : s).join(" · ");
+    const sub = [p.type, p.rating ? `<span class="star">★</span> ${p.rating.toFixed(1)}${p.reviews ? ` (${p.reviews.toLocaleString()})` : ""}` : "", esc(p.price)].filter(Boolean).map(s => s === p.type ? esc(s) : s).join(" · ");
     let h = `<article class="place">
       <div class="top"><div><h2>${esc(p.name)}${p.visited ? '<span class="visited">Visited</span>' : ""}</h2><div class="sub">${sub}</div></div>
       <div class="actions"><button class="link" data-edit="${esc(p.key)}" type="button">${editing===p.key ? "Close" : "Edit"}</button><a href="${maps}" target="_blank" rel="noopener">Maps ↗</a></div></div>`;
