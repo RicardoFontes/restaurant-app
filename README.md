@@ -22,3 +22,15 @@ A small web app to search and filter restaurants saved in a Google Maps list, wi
 - Google offers no official way to read saved lists. The update job opens the shared list in a headless browser, like a person would. If Google changes its page, `scraper/parse.mjs` may need adjusting.
 - GitHub pauses scheduled workflows in repositories with no commits for 60 days. If updates stop, open Actions → "Update restaurant lists" → Enable workflow.
 - Test the list reader without a database: Actions → "Update restaurant lists" → Run workflow → paste a list link into "test_url".
+
+## Live updates ("Update now" and opening the app)
+
+The app asks for an update when it is opened and when "Update now" is pressed. A database trigger then starts the GitHub job right away (about 1–2 minutes end to end) instead of waiting for the 30-minute schedule.
+
+1. GitHub → your avatar → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
+   - Repository access: Only select repositories → `restaurant-app`
+   - Permissions → Repository permissions → Actions: Read and write
+   - Expiration: the longest available (renew it when GitHub emails you)
+2. Supabase → SQL Editor → New query, run (with your token in place of the placeholder):
+   `select vault.create_secret('PASTE_YOUR_GITHUB_TOKEN', 'github_token');`
+3. Supabase → SQL Editor → New query, paste `supabase/live-update.sql`, Run.

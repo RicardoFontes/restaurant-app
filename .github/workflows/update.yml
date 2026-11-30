@@ -3,7 +3,7 @@ name: Update restaurant lists
 on:
   schedule:
     - cron: "*/30 * * * *"   # checks every 30 minutes; only reads Google when a list is due
-  workflow_dispatch:
+  workflow_dispatch:          # also started right away by the app's "Update now" (via Supabase)
     inputs:
       test_url:
         description: "Test only: a shared Google Maps list link to read and print (nothing is saved)"
@@ -17,43 +17,55 @@ concurrency:
   group: update-lists
   cancel-in-progress: false
 
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
 jobs:
-  update:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scraper
+      - name: Check whether any list is due
+        id: due
+        env:
+          TEST_URL: ${{ inputs.test_url }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ -n "$TEST_URL" ] || [ "$FORCE" = "true" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            node scraper/due.mjs >> "$GITHUB_OUTPUT"
+          fi
+
+  update:
+    needs: check
+    if: needs.check.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # ready-made image with the browser already installed (version must match scraper/package.json)
+    container:
+      image: mcr.microsoft.com/playwright:v1.47.2-jammy
     defaults:
       run:
         working-directory: scraper
-    env:
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Check whether any list is due
-        id: due
-        if: ${{ !inputs.test_url && !inputs.force }}
-        run: node due.mjs >> "$GITHUB_OUTPUT"
-
       - name: Install
-        if: ${{ inputs.test_url || inputs.force || steps.due.outputs.due == 'true' }}
-        run: |
-          npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium
-
+        run: npm install --no-audit --no-fund
       - name: Read one list (test)
         if: ${{ inputs.test_url }}
         env:
           TEST_URL: ${{ inputs.test_url }}
         run: node read-list.mjs --test "$TEST_URL"
-
       - name: Update lists
-        if: ${{ !inputs.test_url && (inputs.force || steps.due.outputs.due == 'true') }}
+        if: ${{ !inputs.test_url }}
         run: node read-list.mjs ${{ inputs.force && '--force' || '' }}
-
       - name: Keep failure screenshots
         if: failure()
         uses: actions/upload-artifact@v4

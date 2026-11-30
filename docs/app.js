@@ -50,6 +50,7 @@
     if (!list) { show("setupView"); return; }
     show("mainView");
     await loadPlaces();
+    if (pending()) schedulePoll(); else autoUpdate();
   }
   async function loadPlaces(){
     const [p, x, l] = await Promise.all([
@@ -64,23 +65,45 @@
 
   function ago(t){ const m = Math.round((Date.now()-Date.parse(t))/60000); if (m<1) return "just now"; if (m<60) return m+" min ago"; const h=Math.round(m/60); if (h<48) return h+" h ago"; return Math.round(h/24)+" days ago"; }
   function setStatus(text, warn){ const s = $("#status"); s.textContent = text; s.classList.toggle("warn", !!warn); }
-  function pending(){ return list?.refresh_requested_at && (!list.attempted_at || Date.parse(list.refresh_requested_at) > Date.parse(list.attempted_at)); }
+  // an update was requested and hasn't finished yet (given up on after 10 minutes)
+  function pending(){
+    const req = Date.parse(list?.refresh_requested_at || 0) || 0;
+    return req > (Date.parse(list?.attempted_at || 0) || 0) && Date.now() - req < 10 * 60e3;
+  }
   function showStatus(){
-    if (pending()) return setStatus(places.length ? "Update requested. It usually takes up to 30 minutes." : "Reading your list from Google Maps. This usually takes up to 30 minutes.");
+    if (pending()) return setStatus(places.length ? "Checking Google Maps for new places… (about 1–2 minutes)" : "Reading your list from Google Maps… (about 1–2 minutes)");
     if (list?.status?.startsWith("error")) return setStatus("The last update didn't work: " + list.status.replace(/^error:\s*/,"") , true);
     if (list?.status?.startsWith("partial")) return setStatus(`Only part of the list was read (${list.status.replace(/^partial:\s*/,"")}).`, true);
     setStatus(list?.synced_at ? `${places.length} places · updated ${ago(list.synced_at)}` : "");
   }
-  $("#refresh").addEventListener("click", async e => {
-    e.target.disabled = true;
+  async function requestUpdate(){
     const now = new Date().toISOString();
     const { error } = await sb.from("lists").update({ refresh_requested_at: now }).eq("user_id", me.id);
-    e.target.disabled = false;
-    if (error) return setStatus("Couldn't request an update. Try again.", true);
-    list.refresh_requested_at = now; showStatus();
-  });
-  // check for new data every minute while an update is pending
-  setInterval(() => { if (me && list && pending() && !editing) loadPlaces(); else if (me && list) showStatus(); }, 60000);
+    if (error) { setStatus("Couldn't request an update. Try again.", true); return false; }
+    list.refresh_requested_at = now; showStatus(); schedulePoll(); return true;
+  }
+  $("#refresh").addEventListener("click", async e => { e.target.disabled = true; await requestUpdate(); e.target.disabled = false; });
+
+  // When the app is opened or you switch back to it, check Google Maps for new places
+  // (at most every 2 minutes).
+  async function autoUpdate(){
+    if (!me || !list || document.visibilityState !== "visible" || pending()) return;
+    const last = Math.max(Date.parse(list.attempted_at || 0) || 0, Date.parse(list.refresh_requested_at || 0) || 0);
+    if (Date.now() - last > 2 * 60e3) await requestUpdate();
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { autoUpdate(); if (me && list) loadPlaces(); } });
+
+  // while an update is running, look for the result every 10 seconds
+  let pollTimer = null;
+  function schedulePoll(){
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+      if (!me || !list) return;
+      if (!editing) await loadPlaces();
+      if (pending()) schedulePoll(); else showStatus();
+    }, 10000);
+  }
+  setInterval(() => { if (me && list && !pending()) showStatus(); }, 60000);
 
   // ---------- merge + filters ----------
   function merged(){
@@ -186,7 +209,7 @@
     $("#count").textContent = all.length ? `${rows.length} of ${all.length} places` : "";
     $("#clear").hidden = !(query || minRating!=null || Object.values(sel).some(s => s.size));
     if (here && !rows.length && all.length){ el.innerHTML = `<div class="empty"><h2>Nothing within ${radiusKm} km</h2>Move the slider to search a wider area.</div>`; return; }
-    if (!all.length){ el.innerHTML = `<div class="empty"><h2>Your restaurants are on their way</h2>The first read of your Google Maps list usually takes up to 30 minutes. This page checks for them every minute.</div>`; return; }
+    if (!all.length){ el.innerHTML = `<div class="empty"><h2>Your restaurants are on their way</h2>The first read of your Google Maps list takes about 1–2 minutes. They'll appear here by themselves.</div>`; return; }
     if (!rows.length){ el.innerHTML = `<div class="empty"><h2>No matches</h2>Try removing a filter or a search word.</div>`; return; }
     el.innerHTML = rows.map(placeHtml).join("");
   }
