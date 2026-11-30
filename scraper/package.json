@@ -1,0 +1,13 @@
+{
+  "name": "restaurant-list-reader",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "update": "node read-list.mjs",
+    "test": "node parse.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.45.4",
+    "playwright": "1.47.2"
+  }
+}

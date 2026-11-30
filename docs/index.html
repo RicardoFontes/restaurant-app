@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>My Restaurants</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+</head>
+<body>
+
+<!-- Sign in -->
+<div class="wrap" id="loginView" hidden>
+  <form class="card" id="loginForm">
+    <h1>My Restaurants</h1>
+    <p>Sign in to see your saved restaurants.</p>
+    <label>Email<input type="email" id="email" autocomplete="username" required></label>
+    <label>Password<input type="password" id="password" autocomplete="current-password" required></label>
+    <button class="primary" type="submit">Sign in</button>
+    <div class="msg" id="loginMsg"></div>
+  </form>
+</div>
+
+<!-- First use: connect a Google Maps list -->
+<div class="wrap" id="setupView" hidden>
+  <form class="card" id="setupForm">
+    <h1>Connect your list</h1>
+    <p>In Google Maps, open <b>Saved</b>, open your restaurant list, tap <b>Share</b> and copy the link. Paste it here.</p>
+    <label>Google Maps list link<input type="url" id="listUrl" placeholder="https://maps.app.goo.gl/…" required></label>
+    <button class="primary" type="submit">Connect</button>
+    <div class="msg" id="setupMsg"></div>
+    <button type="button" class="link" data-signout>Sign out</button>
+  </form>
+</div>
+
+<!-- Main -->
+<div class="wrap" id="mainView" hidden>
+  <header>
+    <h1>My Restaurants</h1>
+    <div class="hdr-actions">
+      <span class="status" id="status"></span>
+      <button type="button" id="refresh">Update now</button>
+      <button type="button" class="link" id="changeList">Change list</button>
+      <button type="button" class="link" data-signout>Sign out</button>
+    </div>
+  </header>
+  <div class="search">
+    <input id="q" type="search" placeholder="Search name, type, tags, notes, address…" autocomplete="off" aria-label="Search restaurants">
+    <button class="filters-toggle" id="ftoggle" aria-expanded="false" type="button">Filters</button>
+  </div>
+  <div class="layout">
+    <aside id="filters" aria-label="Filters"></aside>
+    <main>
+      <div class="toolbar">
+        <span id="count"></span>
+        <span class="row">
+          <button id="clear" type="button" hidden>Clear filters</button>
+          <label for="sort">Sort</label>
+          <select id="sort">
+            <option value="list">List order</option>
+            <option value="name">Name</option>
+            <option value="rating">Rating, high first</option>
+            <option value="reviews">Most reviewed</option>
+          </select>
+        </span>
+      </div>
+      <div class="list" id="list"></div>
+    </main>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,213 @@
+(() => {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const splitTags = s => String(s || "").split(/[,#;]/).map(t => t.trim().toLowerCase()).filter(Boolean);
+  const cfg = window.APP_CONFIG || {};
+  const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+
+  let me = null, list = null, places = [], extras = {};
+  let editing = null, query = "", minRating = null;
+  const sel = { Type: new Set(), Tags: new Set(), Price: new Set(), Visited: new Set() };
+
+  function show(view){ ["loginView","setupView","mainView"].forEach(v => $("#"+v).hidden = v !== view); }
+
+  // ---------- auth ----------
+  $("#loginForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button"); btn.disabled = true; $("#loginMsg").textContent = "";
+    const { error } = await sb.auth.signInWithPassword({ email: $("#email").value.trim(), password: $("#password").value });
+    btn.disabled = false;
+    if (error) $("#loginMsg").textContent = /invalid/i.test(error.message) ? "Wrong email or password." : "Couldn't sign in. Check your connection and try again.";
+  });
+  document.querySelectorAll("[data-signout]").forEach(b => b.addEventListener("click", () => sb.auth.signOut()));
+  let booted = false;
+  sb.auth.onAuthStateChange((_ev, session) => {
+    const id = session?.user?.id || null;
+    if (!booted || id !== (me?.id || null)) { booted = true; me = session?.user || null; setTimeout(boot, 0); }
+  });
+
+  // ---------- setup ----------
+  $("#setupForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const url = $("#listUrl").value.trim();
+    if (!/^https:\/\/(maps\.app\.goo\.gl\/|(www\.)?google\.[a-z.]+\/maps\/)/.test(url)) { $("#setupMsg").textContent = "That doesn't look like a Google Maps link. Copy it from the list's Share button."; return; }
+    const btn = e.target.querySelector("button.primary"); btn.disabled = true;
+    const now = new Date().toISOString();
+    const { error } = await sb.from("lists").upsert({ user_id: me.id, list_url: url, refresh_requested_at: now, status: null });
+    btn.disabled = false;
+    if (error) { $("#setupMsg").textContent = "Couldn't save the link. Try again."; return; }
+    await boot();
+  });
+  $("#changeList").addEventListener("click", () => { $("#listUrl").value = list?.list_url || ""; $("#setupMsg").textContent = ""; show("setupView"); });
+
+  // ---------- data ----------
+  async function boot(){
+    if (!me) { show("loginView"); return; }
+    const { data } = await sb.from("lists").select("*").eq("user_id", me.id).maybeSingle();
+    list = data;
+    if (!list) { show("setupView"); return; }
+    show("mainView");
+    await loadPlaces();
+  }
+  async function loadPlaces(){
+    const [p, x, l] = await Promise.all([
+      sb.from("places").select("*").eq("user_id", me.id).order("position"),
+      sb.from("extras").select("*").eq("user_id", me.id),
+      sb.from("lists").select("*").eq("user_id", me.id).maybeSingle(),
+    ]);
+    if (p.error || x.error) { setStatus("Couldn't load your restaurants. Reload to try again.", true); return; }
+    places = p.data || []; extras = Object.fromEntries((x.data || []).map(r => [r.place_key, r])); list = l.data || list;
+    showStatus(); render();
+  }
+
+  function ago(t){ const m = Math.round((Date.now()-Date.parse(t))/60000); if (m<1) return "just now"; if (m<60) return m+" min ago"; const h=Math.round(m/60); if (h<48) return h+" h ago"; return Math.round(h/24)+" days ago"; }
+  function setStatus(text, warn){ const s = $("#status"); s.textContent = text; s.classList.toggle("warn", !!warn); }
+  function pending(){ return list?.refresh_requested_at && (!list.attempted_at || Date.parse(list.refresh_requested_at) > Date.parse(list.attempted_at)); }
+  function showStatus(){
+    if (pending()) return setStatus(places.length ? "Update requested. It usually takes up to 30 minutes." : "Reading your list from Google Maps. This usually takes up to 30 minutes.");
+    if (list?.status?.startsWith("error")) return setStatus("The last update didn't work: " + list.status.replace(/^error:\s*/,"") , true);
+    if (list?.status?.startsWith("partial")) return setStatus(`Only part of the list was read (${list.status.replace(/^partial:\s*/,"")}).`, true);
+    setStatus(list?.synced_at ? `${places.length} places · updated ${ago(list.synced_at)}` : "");
+  }
+  $("#refresh").addEventListener("click", async e => {
+    e.target.disabled = true;
+    const now = new Date().toISOString();
+    const { error } = await sb.from("lists").update({ refresh_requested_at: now }).eq("user_id", me.id);
+    e.target.disabled = false;
+    if (error) return setStatus("Couldn't request an update. Try again.", true);
+    list.refresh_requested_at = now; showStatus();
+  });
+  // check for new data every minute while an update is pending
+  setInterval(() => { if (me && list && pending() && !editing) loadPlaces(); else if (me && list) showStatus(); }, 60000);
+
+  // ---------- merge + filters ----------
+  function merged(){
+    return places.map(g => {
+      const x = extras[g.place_key] || {};
+      return {
+        key: g.place_key, name: g.name, type: g.type || "", price: g.price || "", position: g.position ?? 0,
+        rating: g.rating != null ? Number(g.rating) : null, reviews: g.reviews || 0,
+        gnote: (g.google_note || "").replace(/#[^#,]+,?/g, "").trim(),
+        tags: [...new Set([...(g.google_tags || []), ...(x.tags || [])].map(t => t.toLowerCase()))],
+        notes: x.notes || "", phone: x.phone || g.phone || "", website: x.website || g.website || "",
+        address: g.address || "", lat: g.lat, lng: g.lng, visited: !!x.visited, g, x,
+      };
+    });
+  }
+  const valuesOf = (p,k) => k==="Type" ? [p.type] : k==="Tags" ? p.tags : k==="Price" ? [p.price] : k==="Visited" ? [p.visited ? "Visited" : "Not yet"] : [];
+  function matches(p, skip){
+    if (query){
+      const hay = [p.name,p.type,p.price,p.gnote,p.notes,p.phone,p.address,p.tags.join(" ")].join(" ").toLowerCase();
+      if (!query.split(/\s+/).every(w => hay.includes(w))) return false;
+    }
+    for (const k in sel){ if (k===skip || !sel[k].size) continue; if (!valuesOf(p,k).some(v => v && sel[k].has(v))) return false; }
+    if (skip!=="Rating" && minRating!=null && !(p.rating >= minRating)) return false;
+    return true;
+  }
+
+  function renderFilters(all){
+    const box = $("#filters"); box.innerHTML = "";
+    const labels = { Type:"Type of place", Tags:"Tags", Price:"Price", Visited:"Visited" };
+    for (const k of ["Type","Tags","Price","Visited"]){
+      const counts = new Map();
+      all.filter(p => matches(p,k)).forEach(p => valuesOf(p,k).forEach(v => v && counts.set(v,(counts.get(v)||0)+1)));
+      sel[k].forEach(v => counts.has(v) || counts.set(v,0));
+      if (!counts.size || (k==="Visited" && !all.some(p => p.visited))) continue;
+      const g = document.createElement("div"); g.className = "fgroup";
+      g.innerHTML = `<h3>${labels[k]}</h3><div class="chips"></div>`;
+      [...counts.entries()].sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).forEach(([v,n]) => {
+        const b = document.createElement("button"); b.className = "chip"; b.type = "button";
+        const on = sel[k].has(v); b.setAttribute("aria-pressed", on);
+        b.innerHTML = `${esc(v)}<span class="n">${n}</span>`;
+        b.addEventListener("click", () => { on ? sel[k].delete(v) : sel[k].add(v); render(); });
+        g.querySelector(".chips").appendChild(b);
+      });
+      box.appendChild(g);
+    }
+    const rs = all.map(p => p.rating).filter(Boolean);
+    if (rs.length > 1){
+      const lo = Math.floor(Math.min(...rs)*2)/2, hi = Math.ceil(Math.max(...rs)*2)/2;
+      if (hi > lo){
+        const cur = minRating ?? lo;
+        const g = document.createElement("div"); g.className = "fgroup";
+        g.innerHTML = `<h3>Minimum rating</h3><div class="range"><input type="range" id="minRating" min="${lo}" max="${hi}" step="0.1" value="${cur}" aria-label="Minimum rating"><span>${cur.toFixed(1)}+</span></div>`;
+        const inp = g.querySelector("input"), out = g.querySelector("span");
+        inp.addEventListener("input", () => { const v = parseFloat(inp.value); minRating = v<=lo ? null : v; out.textContent = v.toFixed(1)+"+"; renderList(all); });
+        inp.addEventListener("change", render);
+        box.appendChild(g);
+      }
+    }
+  }
+
+  function placeHtml(p){
+    const maps = isFinite(p.lat) && p.lat != null
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}%20${p.lat},${p.lng}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address ? p.name+", "+p.address : p.name)}`;
+    const site = /^https:\/\//i.test(p.website) ? p.website : (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(p.website) ? "https://"+p.website : "");
+    const sub = [p.type, p.rating ? `<span class="star">★</span> ${p.rating.toFixed(1)} (${p.reviews.toLocaleString()})` : "", esc(p.price)].filter(Boolean).map(s => s === p.type ? esc(s) : s).join(" · ");
+    let h = `<article class="place">
+      <div class="top"><div><h2>${esc(p.name)}${p.visited ? '<span class="visited">Visited</span>' : ""}</h2><div class="sub">${sub}</div></div>
+      <div class="actions"><button class="link" data-edit="${esc(p.key)}" type="button">${editing===p.key ? "Close" : "Edit"}</button><a href="${maps}" target="_blank" rel="noopener">Maps ↗</a></div></div>`;
+    if (p.tags.length) h += `<div class="meta">${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>`;
+    if (p.phone || site || p.address) h += `<div class="contact">${p.phone ? `<a href="tel:${esc(p.phone.replace(/\s/g,""))}">☎ ${esc(p.phone)}</a>` : ""}${site ? `<a href="${esc(site)}" target="_blank" rel="noopener">${esc(p.website.replace(/^https?:\/\/(www\.)?/,"").replace(/\/$/,""))}</a>` : ""}${p.address ? `<span class="addr">${esc(p.address)}</span>` : ""}</div>`;
+    if (p.notes) h += `<p class="notes">${esc(p.notes)}</p>`;
+    if (p.gnote) h += `<p class="gnote">Note in Google Maps: ${esc(p.gnote)}</p>`;
+    if (editing === p.key){
+      const x = p.x, g = p.g;
+      h += `<form class="edit" data-form="${esc(p.key)}">
+        <label>Phone<input type="tel" id="f-phone" value="${esc(x.phone||"")}" placeholder="${esc(g.phone ? "From Google: "+g.phone : "")}" autocomplete="off"></label>
+        <label>Website<input type="url" id="f-website" value="${esc(x.website||"")}" placeholder="${esc(g.website ? "From Google: "+g.website : "https://…")}" autocomplete="off"></label>
+        <p class="full" style="margin:0;font-size:12px;color:var(--muted)">Leave phone or website empty to use Google's. What you type here takes priority.</p>
+        <label class="full">Your tags (separate with commas)<input type="text" id="f-tags" value="${esc((x.tags||[]).join(", "))}" placeholder="date night, outdoor, good for groups" autocomplete="off"></label>
+        <label class="full">Notes<textarea id="f-notes" placeholder="What to order, who you went with…">${esc(x.notes||"")}</textarea></label>
+        <label class="check full"><input type="checkbox" id="f-visited" ${x.visited ? "checked" : ""}> I've been here</label>
+        <div class="formbar"><button class="primary" type="submit">Save</button><button type="button" data-cancel>Cancel</button><span class="msg" id="f-msg"></span></div>
+      </form>`;
+    }
+    return h + `</article>`;
+  }
+
+  function renderList(all){
+    const el = $("#list");
+    const rows = all.filter(p => matches(p));
+    const sk = $("#sort").value;
+    rows.sort(sk==="rating" ? (a,b) => (b.rating||0)-(a.rating||0) : sk==="reviews" ? (a,b) => b.reviews-a.reviews : sk==="name" ? (a,b) => a.name.localeCompare(b.name) : (a,b) => a.position-b.position);
+    $("#count").textContent = all.length ? `${rows.length} of ${all.length} places` : "";
+    $("#clear").hidden = !(query || minRating!=null || Object.values(sel).some(s => s.size));
+    if (!all.length){ el.innerHTML = `<div class="empty"><h2>Your restaurants are on their way</h2>The first read of your Google Maps list usually takes up to 30 minutes. This page checks for them every minute.</div>`; return; }
+    if (!rows.length){ el.innerHTML = `<div class="empty"><h2>No matches</h2>Try removing a filter or a search word.</div>`; return; }
+    el.innerHTML = rows.map(placeHtml).join("");
+  }
+  function render(){ const all = merged(); renderFilters(all); renderList(all); }
+
+  // ---------- editing ----------
+  $("#list").addEventListener("click", e => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed){ editing = editing===ed.dataset.edit ? null : ed.dataset.edit; renderList(merged()); if (editing) $("#f-phone")?.focus(); return; }
+    if (e.target.closest("[data-cancel]")){ editing = null; renderList(merged()); }
+  });
+  $("#list").addEventListener("submit", async e => {
+    e.preventDefault();
+    const form = e.target, key = form.dataset.form, btn = form.querySelector("button[type=submit]");
+    const row = {
+      user_id: me.id, place_key: key, name: places.find(p => p.place_key===key)?.name || key,
+      phone: $("#f-phone").value.trim() || null, website: $("#f-website").value.trim() || null,
+      tags: splitTags($("#f-tags").value), notes: $("#f-notes").value.trim() || null,
+      visited: $("#f-visited").checked, updated_at: new Date().toISOString(),
+    };
+    btn.disabled = true; btn.textContent = "Saving…";
+    const { error } = await sb.from("extras").upsert(row);
+    if (error){ btn.disabled = false; btn.textContent = "Save"; $("#f-msg").textContent = "Couldn't save. Check your connection and try again."; return; }
+    extras[key] = row; editing = null; render();
+  });
+
+  // ---------- wiring ----------
+  let t; $("#q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value.trim().toLowerCase(); render(); }, 120); });
+  $("#sort").addEventListener("change", () => renderList(merged()));
+  $("#clear").addEventListener("click", () => { query = ""; $("#q").value = ""; for (const k in sel) sel[k].clear(); minRating = null; render(); });
+  $("#ftoggle").addEventListener("click", e => { const a = $("#filters").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", a); });
+
+  if (!cfg.SUPABASE_URL || /YOUR-PROJECT/.test(cfg.SUPABASE_URL)) {
+    setTimeout(() => { show("loginView"); $("#loginMsg").textContent = "This app isn't connected to its database yet."; }, 50);
+  }
+})();

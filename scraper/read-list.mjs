@@ -1,0 +1,181 @@
+// Reads each person's shared Google Maps list and stores the places in Supabase.
+// Runs on GitHub Actions. Usage:
+//   node read-list.mjs            update every list that is due
+//   node read-list.mjs --force    update every list now
+//   node read-list.mjs --test URL read one list and print it (no database needed)
+import { chromium } from "playwright";
+import { parseList, placeKey, coordsFromUrl } from "./parse.mjs";
+
+const args = process.argv.slice(2);
+const TEST_URL = args[0] === "--test" ? args[1] : null;
+const FORCE = args.includes("--force");
+const DETAILS_MAX_AGE_DAYS = 30;
+const DUE_AFTER_HOURS = 20;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+async function openBrowser() {
+  const browser = await chromium.launch({ args: ["--lang=en-US"] });
+  const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 900 } });
+  return { browser, page: await context.newPage() };
+}
+
+async function passConsent(page) {
+  if (!/consent\.google/.test(page.url())) return;
+  log("Google cookie page shown; declining optional cookies");
+  const btn = page.getByRole("button", { name: /Reject all|Rejeitar tudo/i }).first();
+  await btn.click({ timeout: 15000 });
+  await page.waitForURL(u => !/consent\.google/.test(String(u)), { timeout: 30000 });
+}
+
+async function panelText(page) {
+  return page.evaluate(() => {
+    const main = document.querySelector('[role="main"]') || document.body;
+    return main.innerText || "";
+  });
+}
+
+// Scroll the list panel until every place has loaded.
+async function loadWholeList(page, total) {
+  let last = -1, stable = 0;
+  for (let i = 0; i < 80 && stable < 4; i++) {
+    const n = parseList(await panelText(page)).places.length;
+    if (total && n >= total) return;
+    if (n === last) stable++; else { stable = 0; last = n; }
+    await page.evaluate(() => {
+      const els = [...document.querySelectorAll('[role="main"] *')].filter(e => {
+        const s = getComputedStyle(e);
+        return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 40;
+      });
+      els.forEach(e => { e.scrollTop = e.scrollHeight; });
+    });
+    await sleep(1200);
+  }
+}
+
+async function openList(page, url) {
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await passConsent(page);
+  if (!/[?&]hl=en/.test(page.url())) {
+    const u = new URL(page.url()); u.searchParams.set("hl", "en");
+    await page.goto(u.toString(), { waitUntil: "domcontentloaded", timeout: 60000 });
+    await passConsent(page);
+  }
+  // wait for the list header ("N places")
+  for (let i = 0; i < 30; i++) {
+    const t = await panelText(page);
+    if (/\d+\s+places?\b/i.test(t) && parseList(t).places.length) break;
+    await sleep(1000);
+  }
+  let parsed = parseList(await panelText(page));
+  if (parsed.total && parsed.places.length < parsed.total) {
+    await loadWholeList(page, parsed.total);
+    parsed = parseList(await panelText(page));
+  }
+  return parsed;
+}
+
+// Click a place in the list and read phone, website, address and coordinates.
+async function readDetails(page, name) {
+  const main = page.locator('[role="main"]').first();
+  const item = main.getByText(name, { exact: true }).first();
+  await item.scrollIntoViewIfNeeded({ timeout: 10000 });
+  await item.click({ timeout: 10000 });
+  await page.waitForFunction(n => [...document.querySelectorAll("h1")].some(h => h.innerText.trim() === n), name, { timeout: 20000 });
+  await sleep(1500);
+  const d = await page.evaluate(() => {
+    const label = (sel, prefix) => {
+      const el = document.querySelector(sel);
+      const a = el?.getAttribute("aria-label") || "";
+      return a.startsWith(prefix) ? a.slice(prefix.length).trim() : null;
+    };
+    const site = document.querySelector('a[data-item-id="authority"]') || document.querySelector('a[aria-label^="Website:"]');
+    return {
+      address: label('button[data-item-id="address"]', "Address:"),
+      phone: label('button[data-item-id^="phone"]', "Phone:"),
+      website: site?.href || null,
+    };
+  });
+  const { lat, lng } = coordsFromUrl(page.url());
+  await page.goBack({ timeout: 20000 }).catch(() => {});
+  await sleep(1500);
+  return { ...d, lat, lng };
+}
+
+async function readOne(page, url, needDetails) {
+  const parsed = await openList(page, url);
+  log(`List "${parsed.listName}": ${parsed.places.length} of ${parsed.total ?? "?"} places read`);
+  for (const p of parsed.places) {
+    if (!needDetails(p)) continue;
+    try {
+      Object.assign(p, await readDetails(page, p.name));
+      p.details_at = new Date().toISOString();
+      log(`  details: ${p.name}`);
+    } catch (e) {
+      log(`  could not read details for ${p.name}: ${e.message.split("\n")[0]}`);
+      await page.goto(page.url(), { waitUntil: "domcontentloaded" }).catch(() => {});
+    }
+  }
+  return parsed;
+}
+
+async function main() {
+  const { browser, page } = await openBrowser();
+  try {
+    if (TEST_URL) {
+      const parsed = await readOne(page, TEST_URL, () => true);
+      console.log(JSON.stringify(parsed, null, 2));
+      if (!parsed.places.length) { await page.screenshot({ path: "test-failure.png" }); process.exitCode = 1; }
+      return;
+    }
+    const { createClient } = await import("@supabase/supabase-js");
+    const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+    const { data: lists, error } = await db.from("lists").select("*");
+    if (error) throw error;
+    const now = Date.now();
+    for (const l of lists) {
+      const synced = Math.max(l.synced_at ? Date.parse(l.synced_at) : 0, l.attempted_at ? Date.parse(l.attempted_at) : 0);
+      const requested = l.refresh_requested_at ? Date.parse(l.refresh_requested_at) : 0;
+      const due = FORCE || !synced || requested > synced || now - synced > DUE_AFTER_HOURS * 3600e3;
+      if (!due) continue;
+      log(`Updating list for user ${l.user_id.slice(0, 8)}…`);
+      try {
+        const { data: old } = await db.from("places").select("place_key, details_at, phone, website, address, lat, lng").eq("user_id", l.user_id);
+        const prev = new Map((old || []).map(r => [r.place_key, r]));
+        const fresh = r => r?.details_at && now - Date.parse(r.details_at) < DETAILS_MAX_AGE_DAYS * 864e5;
+        const parsed = await readOne(page, l.list_url, p => !fresh(prev.get(placeKey(p.name))));
+        if (!parsed.places.length) throw new Error("No places could be read from the list. Check that the link is a shared list.");
+        const stamp = new Date().toISOString();
+        const rows = parsed.places.map((p, i) => {
+          const key = placeKey(p.name), o = prev.get(key) || {};
+          return {
+            user_id: l.user_id, place_key: key, name: p.name, type: p.type, rating: p.rating, reviews: p.reviews,
+            price: p.price, google_note: p.note, google_tags: p.tags, position: i, last_seen: stamp,
+            phone: p.details_at ? p.phone : o.phone ?? null, website: p.details_at ? p.website : o.website ?? null,
+            address: p.details_at ? p.address : o.address ?? null, lat: p.lat ?? o.lat ?? null, lng: p.lng ?? o.lng ?? null,
+            details_at: p.details_at ?? o.details_at ?? null,
+          };
+        });
+        const { error: e1 } = await db.from("places").upsert(rows, { onConflict: "user_id,place_key" });
+        if (e1) throw e1;
+        const complete = !parsed.total || parsed.places.length >= parsed.total;
+        if (complete) await db.from("places").delete().eq("user_id", l.user_id).lt("last_seen", stamp);
+        await db.from("lists").update({
+          synced_at: stamp, attempted_at: stamp, list_name: parsed.listName, total: parsed.total,
+          status: complete ? "ok" : `partial: read ${parsed.places.length} of ${parsed.total}`,
+        }).eq("user_id", l.user_id);
+        log(`  saved ${rows.length} places`);
+      } catch (e) {
+        log(`  failed: ${e.message}`);
+        await db.from("lists").update({ status: `error: ${String(e.message).slice(0, 300)}`, attempted_at: new Date().toISOString() }).eq("user_id", l.user_id);
+        await page.screenshot({ path: `failure-${l.user_id.slice(0, 8)}.png` }).catch(() => {});
+        process.exitCode = 1;
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(e => { console.error(e); process.exit(1); });
