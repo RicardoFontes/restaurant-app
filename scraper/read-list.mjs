@@ -100,25 +100,39 @@ async function readDetails(page, name) {
     };
   });
   const { lat, lng } = coordsFromUrl(page.url());
-  await page.goBack({ timeout: 20000 }).catch(() => {});
-  await sleep(1500);
   return { ...d, lat, lng };
+}
+
+async function waitForList(page) {
+  for (let i = 0; i < 45; i++) {
+    if (parseList(await panelText(page)).places.length) return;
+    await sleep(1000);
+  }
 }
 
 async function readOne(page, url, needDetails) {
   const parsed = await openList(page, url);
+  const listUrl = page.url();
   log(`List "${parsed.listName}": ${parsed.places.length} of ${parsed.total ?? "?"} places read`);
   for (const p of parsed.places) {
     if (!needDetails(p)) continue;
     try {
+      if (!/\/maps\/@/.test(page.url()) || parseList(await panelText(page)).places.length === 0) {
+        await page.goto(listUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
+        await passConsent(page);
+        await waitForList(page);
+      }
       const d = await readDetails(page, p.name);
       if (d.reviews == null) delete d.reviews;
       Object.assign(p, d);
       p.details_at = new Date().toISOString();
       log(`  details: ${p.name}`);
+      // reopen the list for the next place
+      await page.goto(listUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await passConsent(page);
+      await waitForList(page);
     } catch (e) {
       log(`  could not read details for ${p.name}: ${e.message.split("\n")[0]}`);
-      await page.goto(page.url(), { waitUntil: "domcontentloaded" }).catch(() => {});
     }
   }
   return parsed;
