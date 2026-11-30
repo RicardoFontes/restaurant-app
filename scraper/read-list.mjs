@@ -63,7 +63,7 @@ async function openList(page, url) {
     await passConsent(page);
   }
   // wait for the list header ("N places")
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 45; i++) {
     const t = await panelText(page);
     if (/\d+\s+places?\b/i.test(t) && parseList(t).places.length) break;
     await sleep(1000);
@@ -126,7 +126,11 @@ async function main() {
     if (TEST_URL) {
       const parsed = await readOne(page, TEST_URL, () => true);
       console.log(JSON.stringify(parsed, null, 2));
-      if (!parsed.places.length) { await page.screenshot({ path: "test-failure.png" }); process.exitCode = 1; }
+      if (!parsed.places.length) {
+        console.log("---- list panel text ----\n" + (await panelText(page)).slice(0, 4000));
+        console.log("---- body text ----\n" + (await page.evaluate(() => document.body.innerText)).slice(0, 4000));
+        await page.screenshot({ path: "test-failure.png" }); process.exitCode = 1;
+      }
       return;
     }
     const { createClient } = await import("@supabase/supabase-js");
