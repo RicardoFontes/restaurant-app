@@ -278,6 +278,20 @@ async function main() {
       console.log("==== feature ids in page:", (html.match(/0x[0-9a-f]{6,}:0x[0-9a-f]{6,}/g) || []).slice(0, 20));
       return;
     }
+    if (TEST_URL && TEST_URL.startsWith("place:")) {
+      // debugging: read one place found by search, e.g. "place:Cervejaria Ramiro Lisboa"
+      const q = encodeURIComponent(TEST_URL.slice(6));
+      const p = { name: TEST_URL.slice(6), cid: null, lat: null };
+      await page.goto(`https://www.google.com/maps/search/${q}?hl=en`, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await passConsent(page);
+      await page.waitForFunction(() => [...document.querySelectorAll("h1")].some(h => h.innerText.trim()), null, { timeout: 25000 }).catch(() => {});
+      await sleep(3000);
+      const html = await page.content();
+      console.log("H1:", await page.evaluate(() => [...document.querySelectorAll("h1")].map(h => h.innerText).join(" | ")));
+      console.log("EURO in html:", (html.match(/.{0,80}(?:\\u20ac|€).{0,40}/g) || []).slice(0, 15));
+      console.log("PANEL:", (await panelText(page)).slice(0, 1500));
+      return;
+    }
     if (TEST_URL) {
       const parsed = await readOne(page, TEST_URL, () => true);
       console.log(JSON.stringify(parsed, null, 2));
