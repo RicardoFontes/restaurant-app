@@ -6,7 +6,7 @@
   const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
 
   let me = null, list = null, places = [], extras = {};
-  let editing = null, query = "", minRating = null;
+  let editing = null, query = "", minRating = null, maxPrice = null;
   let here = null, radiusKm = 5;   // "near me": the device's position and the chosen radius
   try { const r = parseInt(localStorage.getItem("radiusKm"), 10); if (r >= 1 && r <= 50) radiusKm = r; } catch {}
   const sel = { Type: new Set(), Tags: new Set(), Price: new Set(), Visited: new Set() };
@@ -110,7 +110,7 @@
     return places.map(g => {
       const x = extras[g.place_key] || {};
       return {
-        key: g.place_key, name: g.name, type: g.type || "", price: g.price || "", position: g.position ?? 0,
+        key: g.place_key, name: g.name, type: g.type || "", price: g.price || "", level: g.price_level != null ? Number(g.price_level) : null, position: g.position ?? 0,
         rating: g.rating != null ? Number(g.rating) : null, reviews: g.reviews || 0,
         gnote: (g.google_note || "").replace(/#[^#,]+,?/g, "").trim(),
         tags: [...new Set([...(g.google_tags || []), ...(x.tags || [])].map(t => t.toLowerCase()))],
@@ -135,6 +135,7 @@
     }
     for (const k in sel){ if (k===skip || !sel[k].size) continue; if (!valuesOf(p,k).some(v => v && sel[k].has(v))) return false; }
     if (skip!=="Rating" && minRating!=null && !(p.rating >= minRating)) return false;
+    if (skip!=="Price" && maxPrice!=null && !(p.level != null && p.level <= maxPrice)) return false;
     if (here && !(p.dist != null && p.dist <= radiusKm)) return false;
     return true;
   }
@@ -142,7 +143,7 @@
   function renderFilters(all){
     const box = $("#filters"); box.innerHTML = "";
     const labels = { Type:"Type of place", Tags:"Tags", Price:"Price", Visited:"Visited" };
-    for (const k of ["Type","Tags","Price","Visited"]){
+    for (const k of ["Type","Tags","Visited"]){
       const counts = new Map();
       all.filter(p => matches(p,k)).forEach(p => valuesOf(p,k).forEach(v => v && counts.set(v,(counts.get(v)||0)+1)));
       sel[k].forEach(v => counts.has(v) || counts.set(v,0));
@@ -176,6 +177,18 @@
         inp.addEventListener("change", render);
         box.appendChild(g);
       }
+    }
+    // price: slider from € to €€€€ (from Google Places)
+    if (all.some(p => p.level != null)){
+      const lv = n => n >= 4 ? "Any price" : "Up to " + "€".repeat(Math.max(1, n));
+      const cur = maxPrice ?? 4;
+      const g = document.createElement("div"); g.className = "fgroup";
+      g.innerHTML = `<h3>Price</h3><div class="range"><input type="range" id="maxPrice" min="1" max="4" step="1" value="${cur}" aria-label="Maximum price"><span>${lv(cur)}</span></div>` +
+        `<p class="fnone" id="priceNote"${maxPrice==null ? " hidden" : ""}>Places without a price on Google are hidden.</p>`;
+      const inp = g.querySelector("input"), out = g.querySelector("span");
+      inp.addEventListener("input", () => { const v = parseInt(inp.value, 10); maxPrice = v >= 4 ? null : v; out.textContent = lv(v); g.querySelector("#priceNote").hidden = maxPrice==null; renderList(all); });
+      inp.addEventListener("change", render);
+      box.appendChild(g);
     }
   }
 
@@ -221,7 +234,7 @@
     const sk = $("#sort").value;
     rows.sort(sk==="rating" ? (a,b) => (b.rating||0)-(a.rating||0) : sk==="reviews" ? (a,b) => b.reviews-a.reviews : sk==="distance" ? (a,b) => (a.dist ?? 1e9)-(b.dist ?? 1e9) : sk==="name" ? (a,b) => a.name.localeCompare(b.name) : (a,b) => a.position-b.position);
     $("#count").textContent = all.length ? `${rows.length} of ${all.length} places` : "";
-    const nf = Object.values(sel).reduce((n,s) => n + s.size, 0) + (minRating!=null ? 1 : 0);
+    const nf = Object.values(sel).reduce((n,s) => n + s.size, 0) + (minRating!=null ? 1 : 0) + (maxPrice!=null ? 1 : 0);
     $("#fcount").hidden = !nf; $("#fcount").textContent = nf;
     $("#showResults").textContent = all.length ? `Show ${rows.length} ${rows.length===1 ? "place" : "places"}` : "Close";
     $("#clear").hidden = !(query || nf);
@@ -248,7 +261,7 @@
   }
   function popupHtml(p){
     const dir = p.lat != null ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}%20${p.lat},${p.lng}` : "#";
-    const sub = [esc(p.type), p.rating ? `★ ${p.rating.toFixed(1)}` : "", p.dist != null ? fmtKm(p.dist) : ""].filter(Boolean).join(" · ");
+    const sub = [esc(p.type), p.rating ? `★ ${p.rating.toFixed(1)}` : "", esc(p.price), p.dist != null ? fmtKm(p.dist) : ""].filter(Boolean).join(" · ");
     return `<b>${esc(p.name)}</b><div class="pop-sub">${sub}</div><div class="pop-acts">` +
       `<a href="${dir}" target="_blank" rel="noopener">Directions</a>` +
       (p.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g, ""))}">Call</a>` : "") +
@@ -353,9 +366,9 @@
   if (view === "map") setView("map");
   let ft; $("#fq").addEventListener("input", () => { clearTimeout(ft); ft = setTimeout(render, 120); });
   $("#fq").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
-  const clearAll = () => { query = ""; $("#q").value = ""; $("#fq").value = ""; for (const k in sel) sel[k].clear(); minRating = null; render(); };
+  const clearAll = () => { query = ""; $("#q").value = ""; $("#fq").value = ""; for (const k in sel) sel[k].clear(); minRating = null; maxPrice = null; render(); };
   $("#clear").addEventListener("click", clearAll);
-  $("#clear2").addEventListener("click", () => { for (const k in sel) sel[k].clear(); minRating = null; render(); });
+  $("#clear2").addEventListener("click", () => { for (const k in sel) sel[k].clear(); minRating = null; maxPrice = null; render(); });
 
   // phones: filters open as a bottom sheet; the header buttons live in a ⋯ menu
   const isPhone = () => matchMedia("(max-width:760px)").matches;

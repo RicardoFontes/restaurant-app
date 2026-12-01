@@ -40,3 +40,13 @@ The app asks for an update when it is opened and when "Update now" is pressed. A
 Run `supabase/daily-update.sql` once in the Supabase SQL Editor. Supabase then requests an update every day at 06:00 UTC, which starts the GitHub job. This keeps the free Supabase project active (free projects pause after about a week without use) and does not depend on GitHub's own schedule, which GitHub turns off in repositories with no commits for 60 days.
 
 The GitHub token stored in Supabase expires on the date you chose; GitHub emails you before that. Create a new one and run `select vault.update_secret((select id from vault.secrets where name = 'github_token'), 'NEW_TOKEN');`
+
+## Prices (optional, Google Places)
+
+Google Maps hides prices from the updater, so prices come from Google Places:
+
+1. In Google Cloud console create a project, turn on billing, enable **Places API (New)** and create an API key restricted to that API.
+2. Run `supabase/price.sql` once in Supabase > SQL Editor.
+3. Add the key as GitHub secret `GOOGLE_PLACES_KEY`.
+
+Each update looks up places that have no price yet (at most 450 per run) and checks each place again after 180 days.

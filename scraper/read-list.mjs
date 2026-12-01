@@ -4,6 +4,7 @@
 //   node read-list.mjs --force    update every list now
 //   node read-list.mjs --test URL read one list and print it (no database needed)
 import { chromium } from "playwright";
+import { lookupPrice } from "./prices.mjs";
 import { parseList, placeKey, coordsFromUrl, placesFromGetlist, tagsFromNote } from "./parse.mjs";
 
 const args = process.argv.slice(2);
@@ -13,6 +14,9 @@ const DETAILS_MAX_AGE_DAYS = 30;
 const DUE_AFTER_HOURS = 20;
 const RUN_BUDGET_MS = 9 * 60e3;   // stop reading details after this, and continue in a new run
 const startedAt = Date.now();
+const PLACES_KEY = process.env.GOOGLE_PLACES_KEY || "";
+const PRICE_RECHECK_DAYS = 180;
+let priceCallsLeft = 450;          // per run, to stay well inside Google's free monthly allowance
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -251,6 +255,32 @@ async function readOne(page, url, needDetails, { onList, onDetails, deadline = I
   return parsed;
 }
 
+// Price ranges from Google Places, for places never checked (or not checked for months).
+async function fillPrices(db, userId) {
+  const since = new Date(Date.now() - PRICE_RECHECK_DAYS * 864e5).toISOString();
+  const { data: rows, error } = await db.from("places").select("place_key, name, lat, lng, price_checked_at")
+    .eq("user_id", userId).not("lat", "is", null).or(`price_checked_at.is.null,price_checked_at.lt.${since}`);
+  if (error) { log(`  prices skipped: ${error.message}`); return; }
+  let found = 0, done = 0;
+  for (const r of rows) {
+    if (priceCallsLeft <= 0 || Date.now() > startedAt + RUN_BUDGET_MS + 60e3) { log(`  prices: ${rows.length - done} left for the next run`); break; }
+    priceCallsLeft--;
+    try {
+      const pr = await lookupPrice(PLACES_KEY, r);
+      const upd = { price_level: pr.price_level, price_min: pr.price_min, price_max: pr.price_max, price_currency: pr.price_currency, price_checked_at: new Date().toISOString() };
+      if (pr.price) upd.price = pr.price;
+      const { error: e } = await db.from("places").update(upd).eq("user_id", userId).eq("place_key", r.place_key);
+      if (e) { log(`  prices: could not save (${e.message})`); return; }
+      if (pr.price_level != null || pr.price) found++;
+    } catch (e) {
+      log(`  prices stopped: ${e.message}`);
+      if (e.status && e.status < 500) { priceCallsLeft = 0; return; }  // key or billing problem: stop for this run
+    }
+    done++;
+  }
+  log(`  prices: checked ${done}, found a price for ${found}`);
+}
+
 async function main() {
   const { browser, page } = await openBrowser();
   try {
@@ -347,6 +377,7 @@ async function main() {
             if (e2) log(`  could not save details for ${p.name}: ${e2.message}`);
           },
         });
+        if (PLACES_KEY) await fillPrices(db, l.user_id);
         // more details left: ask for another run (the database trigger starts it)
         if (parsed.detailsLeft) {
           await db.from("lists").update({ refresh_requested_at: new Date(Date.now() + 1000).toISOString() }).eq("user_id", l.user_id);
