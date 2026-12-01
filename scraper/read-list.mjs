@@ -101,8 +101,10 @@ async function openList(page, url) {
 // Find a place in the list by scrolling down from the top, and click it.
 async function clickInList(page, name) {
   const main = page.locator('[role="main"]').first();
+  await waitForList(page);
   await listBox(page, "top");
   await sleep(500);
+  let misses = 0;
   for (let i = 0; i < 300; i++) {
     for (const el of await main.getByText(name, { exact: true }).all()) {
       if (await el.isVisible().catch(() => false)) {
@@ -111,8 +113,8 @@ async function clickInList(page, name) {
         return;
       }
     }
-    const box = await listBox(page, null);
-    if (!box) break;
+    const box = await listBox(page, null).catch(() => null);
+    if (!box) { if (++misses > 20) break; await sleep(500); continue; } // list still drawing
     await page.mouse.move(box.x, box.y);
     await page.mouse.wheel(0, 1200);
     await sleep(700);
