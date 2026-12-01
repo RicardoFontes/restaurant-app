@@ -16,7 +16,9 @@ const RUN_BUDGET_MS = 9 * 60e3;   // stop reading details after this, and contin
 const startedAt = Date.now();
 const PLACES_KEY = process.env.GOOGLE_PLACES_KEY || "";
 const PRICE_RECHECK_DAYS = 180;
-let priceCallsLeft = 450;          // per run, to stay well inside Google's free monthly allowance
+// Google gives 1,000 free price lookups a month (Text Search Enterprise). Stay well below it:
+const PRICE_PER_MONTH = 900, PRICE_PER_DAY = 150;
+let priceCallsLeft = null;         // set from the database on the first list that needs prices
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -261,6 +263,18 @@ async function fillPrices(db, userId) {
   const { data: rows, error } = await db.from("places").select("place_key, name, lat, lng, price_checked_at")
     .eq("user_id", userId).not("lat", "is", null).or(`price_checked_at.is.null,price_checked_at.lt.${since}`);
   if (error) { log(`  prices skipped: ${error.message}`); return; }
+  if (!rows.length) return;
+  if (priceCallsLeft == null) {
+    // every lookup stamps price_checked_at, so the stamps count this month's and today's lookups
+    const now = new Date();
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+    const count = async since => (await db.from("places").select("place_key", { count: "exact", head: true }).gte("price_checked_at", since)).count;
+    const m = await count(month), d = await count(day);
+    if (m == null || d == null) { log("  prices skipped: could not count this month's lookups"); priceCallsLeft = 0; return; }
+    priceCallsLeft = Math.max(0, Math.min(PRICE_PER_MONTH - m, PRICE_PER_DAY - d));
+    log(`  prices: ${m} lookups this month, ${d} today; up to ${priceCallsLeft} now`);
+  }
   let found = 0, done = 0;
   for (const r of rows) {
     if (priceCallsLeft <= 0 || Date.now() > startedAt + RUN_BUDGET_MS + 60e3) { log(`  prices: ${rows.length - done} left for the next run`); break; }
@@ -274,7 +288,8 @@ async function fillPrices(db, userId) {
       if (pr.price_level != null || pr.price) found++;
     } catch (e) {
       log(`  prices stopped: ${e.message}`);
-      if (e.status && e.status < 500) { priceCallsLeft = 0; return; }  // key or billing problem: stop for this run
+      // daily limit reached (429) or a key/billing problem: stop quietly, the next day's update continues
+      if (e.status && e.status < 500) { priceCallsLeft = 0; log("  prices: stopped for today"); return; }
     }
     done++;
   }

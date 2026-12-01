@@ -49,4 +49,4 @@ Google Maps hides prices from the updater, so prices come from Google Places:
 2. Run `supabase/price.sql` once in Supabase > SQL Editor.
 3. Add the key as GitHub secret `GOOGLE_PLACES_KEY`.
 
-Each update looks up places that have no price yet (at most 450 per run) and checks each place again after 180 days.
+Each update looks up places that have no price yet and checks each place again after 180 days. Lookups are capped at 150 a day and 900 a month (Google gives 1,000 free a month); when a cap or a Google quota is reached, prices simply continue the next day.
