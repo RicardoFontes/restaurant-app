@@ -203,6 +203,22 @@ async function readOne(page, url, needDetails, { onList, onDetails, deadline = I
 async function main() {
   const { browser, page } = await openBrowser();
   try {
+    if (TEST_URL && args.includes("--dump")) {
+      // debugging: show the data Google sends for the list
+      page.on("response", async r => {
+        const u = r.url();
+        if (!/entitylist|getlist|listentities|\/maps\/preview\//.test(u)) return;
+        const body = await r.text().catch(() => "");
+        console.log("==== RESPONSE " + u.slice(0, 300) + "\n" + body.slice(0, 8000));
+      });
+      await page.goto(TEST_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await passConsent(page);
+      await waitForList(page);
+      await sleep(3000);
+      const html = await page.content();
+      console.log("==== feature ids in page:", (html.match(/0x[0-9a-f]{6,}:0x[0-9a-f]{6,}/g) || []).slice(0, 20));
+      return;
+    }
     if (TEST_URL) {
       const parsed = await readOne(page, TEST_URL, () => true);
       console.log(JSON.stringify(parsed, null, 2));
