@@ -41,18 +41,33 @@ async function panelText(page) {
 // Scroll the list panel until every place has loaded.
 async function loadWholeList(page, total) {
   let last = -1, stable = 0;
-  for (let i = 0; i < 80 && stable < 4; i++) {
+  const maxRounds = Math.min(600, 60 + (total || 100));
+  for (let i = 0; i < maxRounds && stable < 10; i++) {
     const n = parseList(await panelText(page)).places.length;
     if (total && n >= total) return;
     if (n === last) stable++; else { stable = 0; last = n; }
-    await page.evaluate(() => {
+    if (i % 20 === 0) log(`  loading list: ${n} of ${total ?? "?"}`);
+    // Google loads more places only when the list is scrolled like a person would:
+    // scroll the list box to the bottom, bring the last item into view, and use the mouse wheel.
+    const box = await page.evaluate(() => {
       const els = [...document.querySelectorAll('[role="main"] *')].filter(e => {
         const s = getComputedStyle(e);
         return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 40;
       });
-      els.forEach(e => { e.scrollTop = e.scrollHeight; });
+      let best = null;
+      els.forEach(e => { e.scrollTop = e.scrollHeight; if (!best || e.scrollHeight > best.scrollHeight) best = e; });
+      if (!best) return null;
+      const kids = best.querySelectorAll("button, a, [jsaction]");
+      kids[kids.length - 1]?.scrollIntoView({ block: "end" });
+      const r = best.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     });
-    await sleep(1200);
+    if (box) {
+      await page.mouse.move(box.x, box.y);
+      await page.mouse.wheel(0, stable > 3 ? -400 : 3000); // nudge up and down when stuck
+      if (stable > 3) { await sleep(300); await page.mouse.wheel(0, 5000); }
+    }
+    await sleep(stable > 3 ? 2000 : 1200);
   }
 }
 
@@ -216,7 +231,6 @@ async function main() {
           },
           // then fill in phone, website and address place by place
           onDetails: async p => {
-            const i = parsed?.places?.indexOf(p) ?? 0;
             const { error: e2 } = await db.from("places").update({
               phone: p.phone ?? null, website: p.website ?? null, address: p.address ?? null,
               lat: p.lat ?? null, lng: p.lng ?? null, details_at: p.details_at,
