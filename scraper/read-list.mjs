@@ -170,7 +170,14 @@ async function readDetails(page, p) {
     const rev = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute("aria-label")).find(a => /^[\d.,\s]+ reviews?$/i.test(a || ""));
     const stars = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute("aria-label")).find(a => /^\d[.,]\d stars?\b/i.test(a || ""));
     const cat = document.querySelector('button[jsaction*="category"]');
+    // price: "€10–20" (per person) or "€€" shown next to the rating
+    const priceAria = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute("aria-label")).filter(a => /price/i.test(a || ""));
+    const head = (document.querySelector('[role="main"]')?.innerText || "").split("\n").slice(0, 40).map(s => s.trim());
+    const priceText = head.map(l => l.replace(/^·\s*/, "")).find(l => /^[€$£]\s?\d+\s?[–-]\s?\d+$|^[€$£]\s?\d+\+$|^[€$£]{1,4}$/.test(l));
+    const fromAria = priceAria.map(a => (a.match(/[€$£]\s?\d+\s?[–-]\s?\d+|[€$£]\s?\d+\+|[€$£]{1,4}/) || [])[0]).find(Boolean);
     return {
+      price: priceText || fromAria || null,
+      _priceDebug: [priceAria.slice(0, 5), head.slice(0, 14)],
       rating: stars ? parseFloat(stars.replace(",", ".")) : null,
       type: cat?.innerText.trim() || null,
       reviews: rev ? parseInt(rev.replace(/[^\d]/g, ""), 10) : null,
@@ -180,7 +187,8 @@ async function readDetails(page, p) {
     };
   });
   const { lat, lng } = coordsFromUrl(page.url());
-  for (const k of ["rating", "type", "reviews"]) if (d[k] == null) delete d[k];
+  for (const k of ["rating", "type", "reviews", "price"]) if (d[k] == null) delete d[k];
+  if (!TEST_URL) delete d._priceDebug;
   return p.lat != null ? d : { ...d, lat, lng };
 }
 
