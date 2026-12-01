@@ -177,7 +177,7 @@ async function readDetails(page, p) {
     const fromAria = priceAria.map(a => (a.match(/[€$£]\s?\d+\s?[–-]\s?\d+|[€$£]\s?\d+\+|[€$£]{1,4}/) || [])[0]).find(Boolean);
     return {
       price: priceText || fromAria || null,
-      _priceDebug: [priceAria.slice(0, 5), head.slice(0, 14)],
+      _priceDebug: [priceAria.slice(0, 5), (() => { let e = cat; for (let i = 0; i < 4 && e?.parentElement; i++) e = e.parentElement; return e ? e.outerHTML.replace(/\s(class|jslog|jsaction|style)="[^"]*"/g, "").slice(0, 3000) : null; })()],
       rating: stars ? parseFloat(stars.replace(",", ".")) : null,
       type: cat?.innerText.trim() || null,
       reviews: rev ? parseInt(rev.replace(/[^\d]/g, ""), 10) : null,
