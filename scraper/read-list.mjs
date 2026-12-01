@@ -353,7 +353,7 @@ async function main() {
       try {
         const { data: old } = await db.from("places").select("place_key, details_at, phone, website, address, lat, lng, type, rating, reviews, price, maps_url").eq("user_id", l.user_id);
         const prev = new Map((old || []).map(r => [r.place_key, r]));
-        const fresh = r => r?.details_at && r.address && now - Date.parse(r.details_at) < DETAILS_MAX_AGE_DAYS * 864e5;
+        const fresh = r => r?.details_at && now - Date.parse(r.details_at) < DETAILS_MAX_AGE_DAYS * 864e5;
         let stamp = null, complete = false;
         const rowFor = (p, i) => {
           const key = p.key, o = prev.get(key) || {};
