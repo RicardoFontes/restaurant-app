@@ -14,7 +14,7 @@ on:
         default: false
 
 concurrency:
-  group: update-lists
+  group: ${{ inputs.test_url && 'test-list' || 'update-lists' }}
   cancel-in-progress: false
 
 env:
