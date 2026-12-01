@@ -150,6 +150,10 @@ async function clickInList(page, name) {
 // Open a place's own page (by its Google id, or by clicking it in the list) and read
 // phone, website, address, rating, type and coordinates.
 async function readDetails(page, p) {
+  const dbg = [];
+  const onR = async r => { if (!TEST_URL || !/\/maps\/(preview\/place|place)/.test(r.url())) return;
+    const b = await r.text().catch(() => ""); dbg.push(r.url().slice(0, 80) + " :: " + (b.match(/.{0,60}(?:\\u20ac|€)[^"]{0,40}/g) || []).slice(0, 6).join(" || ")); };
+  page.on("response", onR);
   if (p.cid) {
     await page.goto(`https://www.google.com/maps?cid=${p.cid}&hl=en`, { waitUntil: "domcontentloaded", timeout: 60000 });
     await passConsent(page);
@@ -186,6 +190,8 @@ async function readDetails(page, p) {
       website: site?.href || null,
     };
   });
+  page.off("response", onR);
+  if (TEST_URL) { const html = await page.content(); d._priceDebug = [dbg, (html.match(/.{0,60}(?:\\u20ac|€)[^"]{0,30}/g) || []).slice(0, 8)]; }
   const { lat, lng } = coordsFromUrl(page.url());
   for (const k of ["rating", "type", "reviews", "price"]) if (d[k] == null) delete d[k];
   if (!TEST_URL) delete d._priceDebug;
