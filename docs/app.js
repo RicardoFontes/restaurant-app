@@ -178,24 +178,30 @@
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}%20${p.lat},${p.lng}`
       : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address ? p.name+", "+p.address : p.name)}`;
     const site = /^https:\/\//i.test(p.website) ? p.website : (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(p.website) ? "https://"+p.website : "");
-    const sub = [p.type, p.rating ? `<span class="star">★</span> ${p.rating.toFixed(1)}${p.reviews ? ` (${p.reviews.toLocaleString()})` : ""}` : "", esc(p.price), p.dist != null ? `<span class="dist">${fmtKm(p.dist)} away</span>` : ""].filter(Boolean).map(s => s === p.type ? esc(s) : s).join(" · ");
+    const sub = [esc(p.type), p.rating ? `<span class="star">★</span> ${p.rating.toFixed(1)}${p.reviews ? ` (${p.reviews.toLocaleString()})` : ""}` : "", esc(p.price), p.dist != null ? `<span class="dist">${fmtKm(p.dist)}</span>` : ""].filter(Boolean).join(" · ");
     let h = `<article class="place">
-      <div class="top"><div><h2>${esc(p.name)}${p.visited ? '<span class="visited">Visited</span>' : ""}</h2><div class="sub">${sub}</div></div>
-      <div class="actions"><button class="link" data-edit="${esc(p.key)}" type="button">${editing===p.key ? "Close" : "Edit"}</button><a href="${maps}" target="_blank" rel="noopener">Maps ↗</a></div></div>`;
+      <div><h2>${esc(p.name)}${p.visited ? '<span class="visited">Visited</span>' : ""}</h2><div class="sub">${sub}</div></div>`;
     if (p.tags.length) h += `<div class="meta">${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>`;
-    if (p.phone || site || p.address) h += `<div class="contact">${p.phone ? `<a href="tel:${esc(p.phone.replace(/\s/g,""))}">☎ ${esc(p.phone)}</a>` : ""}${site ? `<a href="${esc(site)}" target="_blank" rel="noopener">${esc(p.website.replace(/^https?:\/\/(www\.)?/,"").replace(/\/$/,""))}</a>` : ""}${p.address ? `<span class="addr">${esc(p.address)}</span>` : ""}</div>`;
+    if (p.address) h += `<p class="addr">${esc(p.address)}</p>`;
     if (p.notes) h += `<p class="notes">${esc(p.notes)}</p>`;
     if (p.gnote) h += `<p class="gnote">Note in Google Maps: ${esc(p.gnote)}</p>`;
+    h += `<div class="acts">
+      ${p.phone ? `<a class="act" href="tel:${esc(p.phone.replace(/[^\d+]/g,""))}" aria-label="Call ${esc(p.name)}, ${esc(p.phone)}"><span class="ic">☎</span>Call</a>` : ""}
+      <a class="act" href="${maps}" target="_blank" rel="noopener"><span class="ic">➤</span>Directions</a>
+      ${site ? `<a class="act" href="${esc(site)}" target="_blank" rel="noopener"><span class="ic">🌐</span>Website</a>` : ""}
+      <button class="act primary" data-edit="${esc(p.key)}" type="button"><span class="ic">✎</span>${p.notes || p.x.tags?.length || p.visited ? "Edit" : "Add info"}</button>
+    </div>`;
     if (editing === p.key){
       const x = p.x, g = p.g;
       h += `<form class="edit" data-form="${esc(p.key)}">
-        <label>Phone<input type="tel" id="f-phone" value="${esc(x.phone||"")}" placeholder="${esc(g.phone ? "From Google: "+g.phone : "")}" autocomplete="off"></label>
-        <label>Website<input type="url" id="f-website" value="${esc(x.website||"")}" placeholder="${esc(g.website ? "From Google: "+g.website : "https://…")}" autocomplete="off"></label>
-        <p class="full" style="margin:0;font-size:12px;color:var(--muted)">Leave phone or website empty to use Google's. What you type here takes priority.</p>
-        <label class="full">Your tags (separate with commas)<input type="text" id="f-tags" value="${esc((x.tags||[]).join(", "))}" placeholder="date night, outdoor, good for groups" autocomplete="off"></label>
-        <label class="full">Notes<textarea id="f-notes" placeholder="What to order, who you went with…">${esc(x.notes||"")}</textarea></label>
+        <div class="edit-head full"><h2>${esc(p.name)}</h2><button type="button" class="iconbtn" data-cancel aria-label="Close">✕</button></div>
         <label class="check full"><input type="checkbox" id="f-visited" ${x.visited ? "checked" : ""}> I've been here</label>
-        <div class="formbar"><button class="primary" type="submit">Save</button><button type="button" data-cancel>Cancel</button><span class="msg" id="f-msg"></span></div>
+        <label class="full">Your tags (separate with commas)<input type="text" id="f-tags" value="${esc((x.tags||[]).join(", "))}" placeholder="date night, outdoor, good for groups" autocomplete="off" autocapitalize="none"></label>
+        <label class="full">Notes<textarea id="f-notes" placeholder="What to order, who you went with…">${esc(x.notes||"")}</textarea></label>
+        <label>Phone<input type="tel" id="f-phone" value="${esc(x.phone||"")}" placeholder="${esc(g.phone ? "Google: "+g.phone : "")}" autocomplete="off"></label>
+        <label>Website<input type="url" id="f-website" value="${esc(x.website||"")}" placeholder="${esc(g.website ? "Google: "+g.website.replace(/^https?:\/\/(www\.)?/,"") : "https://…")}" autocomplete="off" autocapitalize="none"></label>
+        <p class="hint full">Leave phone or website empty to use Google's. What you type here takes priority.</p>
+        <div class="formbar"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit">Save</button><span class="msg full" id="f-msg"></span></div>
       </form>`;
     }
     return h + `</article>`;
@@ -207,7 +213,10 @@
     const sk = $("#sort").value;
     rows.sort(sk==="rating" ? (a,b) => (b.rating||0)-(a.rating||0) : sk==="reviews" ? (a,b) => b.reviews-a.reviews : sk==="distance" ? (a,b) => (a.dist ?? 1e9)-(b.dist ?? 1e9) : sk==="name" ? (a,b) => a.name.localeCompare(b.name) : (a,b) => a.position-b.position);
     $("#count").textContent = all.length ? `${rows.length} of ${all.length} places` : "";
-    $("#clear").hidden = !(query || minRating!=null || Object.values(sel).some(s => s.size));
+    const nf = Object.values(sel).reduce((n,s) => n + s.size, 0) + (minRating!=null ? 1 : 0);
+    $("#fcount").hidden = !nf; $("#fcount").textContent = nf;
+    $("#showResults").textContent = all.length ? `Show ${rows.length} ${rows.length===1 ? "place" : "places"}` : "Close";
+    $("#clear").hidden = !(query || nf);
     if (here && !rows.length && all.length){ el.innerHTML = `<div class="empty"><h2>Nothing within ${radiusKm} km</h2>Move the slider to search a wider area.</div>`; return; }
     if (!all.length){ el.innerHTML = `<div class="empty"><h2>Your restaurants are on their way</h2>The first read of your Google Maps list takes about 1–2 minutes. They'll appear here by themselves.</div>`; return; }
     if (!rows.length){ el.innerHTML = `<div class="empty"><h2>No matches</h2>Try removing a filter or a search word.</div>`; return; }
@@ -218,8 +227,8 @@
   // ---------- editing ----------
   $("#list").addEventListener("click", e => {
     const ed = e.target.closest("[data-edit]");
-    if (ed){ editing = editing===ed.dataset.edit ? null : ed.dataset.edit; renderList(merged()); if (editing) $("#f-phone")?.focus(); return; }
-    if (e.target.closest("[data-cancel]")){ editing = null; renderList(merged()); }
+    if (ed){ editing = editing===ed.dataset.edit ? null : ed.dataset.edit; renderList(merged()); lockBody(); if (editing && !isPhone()) $("#f-tags")?.focus(); return; }
+    if (e.target.closest("[data-cancel]")){ editing = null; renderList(merged()); lockBody(); }
   });
   $("#list").addEventListener("submit", async e => {
     e.preventDefault();
@@ -233,7 +242,7 @@
     btn.disabled = true; btn.textContent = "Saving…";
     const { error } = await sb.from("extras").upsert(row);
     if (error){ btn.disabled = false; btn.textContent = "Save"; $("#f-msg").textContent = "Couldn't save. Check your connection and try again."; return; }
-    extras[key] = row; editing = null; render();
+    extras[key] = row; editing = null; render(); lockBody();
   });
 
   // ---------- near me ----------
@@ -243,7 +252,7 @@
   $("#nearBtn").addEventListener("click", () => {
     const btn = $("#nearBtn"), msg = $("#nearMsg");
     if (here){ // turn off
-      here = null; btn.setAttribute("aria-pressed", "false"); btn.textContent = "Near me";
+      here = null; btn.setAttribute("aria-pressed", "false"); btn.textContent = "📍 Near me";
       $("#nearRange").hidden = true; $("#sortDistance").hidden = true; msg.textContent = "";
       if ($("#sort").value === "distance") $("#sort").value = "list";
       render(); return;
@@ -252,12 +261,12 @@
     btn.disabled = true; btn.textContent = "Finding you…"; msg.textContent = "";
     navigator.geolocation.getCurrentPosition(pos => {
       here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      btn.disabled = false; btn.setAttribute("aria-pressed", "true"); btn.textContent = "Near me ✓";
+      btn.disabled = false; btn.setAttribute("aria-pressed", "true"); btn.textContent = "📍 Near me ✓";
       $("#nearRange").hidden = false; $("#sortDistance").hidden = false; $("#sort").value = "distance";
       if (!places.some(p => p.lat != null)) msg.textContent = "Your places don't have map positions yet. They'll appear after the next update.";
       render();
     }, err => {
-      btn.disabled = false; btn.textContent = "Near me";
+      btn.disabled = false; btn.textContent = "📍 Near me";
       msg.textContent = err.code === 1 ? "Location is blocked. Allow location for this site in your browser settings, then try again." : "Couldn't find your location. Try again.";
     }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 });
   });
@@ -265,8 +274,27 @@
   // ---------- wiring ----------
   let t; $("#q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value.trim().toLowerCase(); render(); }, 120); });
   $("#sort").addEventListener("change", () => renderList(merged()));
-  $("#clear").addEventListener("click", () => { query = ""; $("#q").value = ""; for (const k in sel) sel[k].clear(); minRating = null; render(); });
-  $("#ftoggle").addEventListener("click", e => { const a = $("#filters").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", a); });
+  const clearAll = () => { query = ""; $("#q").value = ""; for (const k in sel) sel[k].clear(); minRating = null; render(); };
+  $("#clear").addEventListener("click", clearAll);
+  $("#clear2").addEventListener("click", () => { for (const k in sel) sel[k].clear(); minRating = null; render(); });
+
+  // phones: filters open as a bottom sheet; the header buttons live in a ⋯ menu
+  const isPhone = () => matchMedia("(max-width:760px)").matches;
+  function lockBody(){ document.body.classList.toggle("locked", isPhone() && (!!editing || $("#filterPanel").classList.contains("open"))); }
+  function setSheet(open){
+    $("#filterPanel").classList.toggle("open", open); $("#scrim").hidden = !open;
+    $("#ftoggle").setAttribute("aria-expanded", open); lockBody();
+  }
+  $("#ftoggle").addEventListener("click", () => setSheet(true));
+  $("#fclose").addEventListener("click", () => setSheet(false));
+  $("#showResults").addEventListener("click", () => { setSheet(false); window.scrollTo({ top: 0 }); });
+  $("#scrim").addEventListener("click", () => { setSheet(false); setMenu(false); });
+  function setMenu(open){ $("#hdrActions").classList.toggle("open", open); $("#menuBtn").setAttribute("aria-expanded", open); }
+  $("#menuBtn").addEventListener("click", e => { e.stopPropagation(); setMenu(!$("#hdrActions").classList.contains("open")); });
+  document.addEventListener("click", e => { if (!e.target.closest("#hdrActions,#menuBtn")) setMenu(false); });
+  $("#hdrActions").addEventListener("click", e => { if (e.target.closest("button")) setMenu(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape"){ setSheet(false); setMenu(false); if (editing){ editing = null; renderList(merged()); lockBody(); } } });
+  $("#q").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
 
   if (!cfg.SUPABASE_URL || /YOUR-PROJECT/.test(cfg.SUPABASE_URL)) {
     setTimeout(() => { show("loginView"); $("#loginMsg").textContent = "This app isn't connected to its database yet."; }, 50);

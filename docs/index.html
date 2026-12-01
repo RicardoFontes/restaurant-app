@@ -7,6 +7,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Restaurants">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f6f7f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121613" media="(prefers-color-scheme: dark)">
 <style>body{margin:0}[hidden]{display:none!important}</style>
 </head>
 <body>
@@ -36,50 +45,63 @@
 </div>
 
 <!-- Main -->
-<div class="wrap" id="mainView" hidden>
-  <header>
-    <h1>My Restaurants</h1>
-    <div class="hdr-actions">
-      <span class="status" id="status"></span>
-      <button type="button" id="refresh">Update now</button>
-      <button type="button" class="link" id="changeList">Change list</button>
-      <button type="button" class="link" data-signout>Sign out</button>
+<div id="mainView" hidden>
+  <header class="appbar">
+    <div class="appbar-in">
+      <h1>My Restaurants</h1>
+      <div class="hdr-actions" id="hdrActions">
+        <button type="button" id="refresh">Update now</button>
+        <button type="button" class="link" id="changeList">Change list</button>
+        <button type="button" class="link" data-signout>Sign out</button>
+      </div>
+      <button type="button" class="iconbtn menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false">⋯</button>
     </div>
+    <div class="status" id="status" role="status"></div>
   </header>
+
   <div class="search">
-    <input id="q" type="search" placeholder="Search name, type, tags, notes, address…" autocomplete="off" aria-label="Search restaurants">
-    <button class="filters-toggle" id="ftoggle" aria-expanded="false" type="button">Filters</button>
+    <div class="search-in">
+      <input id="q" type="search" placeholder="Search restaurants…" autocomplete="off" aria-label="Search restaurants" enterkeyhint="search">
+      <div class="search-tools">
+        <button type="button" id="nearBtn" class="pill" aria-pressed="false">📍 Near me</button>
+        <button type="button" id="ftoggle" class="pill filters-toggle" aria-expanded="false">Filters<span class="badge" id="fcount" hidden></span></button>
+        <label class="sortpill"><span class="sr">Sort</span>
+          <select id="sort" aria-label="Sort">
+            <option value="list">List order</option>
+            <option value="distance" id="sortDistance" hidden>Nearest first</option>
+            <option value="name">A–Z</option>
+            <option value="rating">Best rated</option>
+          </select>
+        </label>
+      </div>
+      <div class="near" id="nearRange" hidden>
+        <label for="radius">Within</label>
+        <input type="range" id="radius" min="1" max="50" step="1" value="5">
+        <span id="radiusOut">5 km</span>
+      </div>
+      <div class="nearmsg" id="nearMsg"></div>
+    </div>
   </div>
-  <div class="near" id="nearBar">
-    <button type="button" id="nearBtn" aria-pressed="false">Near me</button>
-    <span class="range" id="nearRange" hidden>
-      <label for="radius">Within</label>
-      <input type="range" id="radius" min="1" max="50" step="1" value="5">
-      <span id="radiusOut">5 km</span>
-    </span>
-    <span class="small" id="nearMsg"></span>
-  </div>
-  <div class="layout">
-    <aside id="filters" aria-label="Filters"></aside>
+
+  <div class="wrap layout">
+    <aside id="filterPanel" aria-label="Filters">
+      <div class="sheet-head"><h2>Filters</h2><button type="button" class="iconbtn" id="fclose" aria-label="Close filters">✕</button></div>
+      <div id="filters"></div>
+      <div class="sheet-foot">
+        <button type="button" id="clear2">Clear all</button>
+        <button type="button" class="primary" id="showResults">Show places</button>
+      </div>
+    </aside>
     <main>
       <div class="toolbar">
         <span id="count"></span>
-        <span class="row">
-          <button id="clear" type="button" hidden>Clear filters</button>
-          <label for="sort">Sort</label>
-          <select id="sort">
-            <option value="list">List order</option>
-            <option value="distance" id="sortDistance" hidden>Nearest first</option>
-            <option value="name">Name</option>
-            <option value="rating">Rating, high first</option>
-            <option value="reviews">Most reviewed</option>
-          </select>
-        </span>
+        <button id="clear" type="button" class="link" hidden>Clear filters</button>
       </div>
       <div class="list" id="list"></div>
     </main>
   </div>
 </div>
+<div class="scrim" id="scrim" hidden></div>
 
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
