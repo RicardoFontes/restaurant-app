@@ -11,6 +11,8 @@ const TEST_URL = args[0] === "--test" ? args[1] : null;
 const FORCE = args.includes("--force");
 const DETAILS_MAX_AGE_DAYS = 30;
 const DUE_AFTER_HOURS = 20;
+const RUN_BUDGET_MS = 9 * 60e3;   // stop reading details after this, and continue in a new run
+const startedAt = Date.now();
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -79,7 +81,8 @@ async function openList(page, url) {
 // Click a place in the list and read phone, website, address and coordinates.
 async function readDetails(page, name) {
   const main = page.locator('[role="main"]').first();
-  const item = main.getByText(name, { exact: true }).first();
+  let item = main.getByText(name, { exact: true }).first();
+  if (!(await item.count())) { await loadWholeList(page, 100000); item = main.getByText(name, { exact: true }).first(); }
   await item.scrollIntoViewIfNeeded({ timeout: 10000 });
   await item.click({ timeout: 10000 });
   await page.waitForFunction(n => [...document.querySelectorAll("h1")].some(h => h.innerText.trim() === n), name, { timeout: 20000 });
@@ -110,30 +113,47 @@ async function waitForList(page) {
   }
 }
 
-async function readOne(page, url, needDetails) {
+// Go back from a place's details to the list. Uses the panel's Back button (keeps the
+// list and its scroll position); falls back to reopening the list.
+async function backToList(page, listUrl, total) {
+  const back = page.locator('button[aria-label="Back"]').first();
+  if (await back.isVisible().catch(() => false)) {
+    await back.click({ timeout: 5000 }).catch(() => {});
+    for (let i = 0; i < 10; i++) {
+      if (parseList(await panelText(page)).places.length) return;
+      await sleep(500);
+    }
+  }
+  await page.goto(listUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await passConsent(page);
+  await waitForList(page);
+  if (total) await loadWholeList(page, total);
+}
+
+// Reads the list, then phone/website/address for places that need them.
+// onList(parsed) is called as soon as the list is read; onDetails(place) after each place's
+// details, so progress is saved even if the run is cut short. Stops at `deadline`.
+async function readOne(page, url, needDetails, { onList, onDetails, deadline = Infinity } = {}) {
   const parsed = await openList(page, url);
   const listUrl = page.url();
   log(`List "${parsed.listName}": ${parsed.places.length} of ${parsed.total ?? "?"} places read`);
-  for (const p of parsed.places) {
-    if (!needDetails(p)) continue;
+  if (onList) await onList(parsed);
+  const todo = parsed.places.filter(needDetails);
+  let done = 0;
+  for (const p of todo) {
+    if (Date.now() > deadline) { log(`  time is up; ${todo.length - done} places left for the next run`); parsed.detailsLeft = todo.length - done; break; }
     try {
-      if (!/\/maps\/@/.test(page.url()) || parseList(await panelText(page)).places.length === 0) {
-        await page.goto(listUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
-        await passConsent(page);
-        await waitForList(page);
-      }
       const d = await readDetails(page, p.name);
       if (d.reviews == null) delete d.reviews;
       Object.assign(p, d);
-      p.details_at = new Date().toISOString();
       log(`  details: ${p.name}`);
-      // reopen the list for the next place
-      await page.goto(listUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
-      await passConsent(page);
-      await waitForList(page);
     } catch (e) {
       log(`  could not read details for ${p.name}: ${e.message.split("\n")[0]}`);
     }
+    p.details_at = new Date().toISOString(); // also on failure, so one bad place doesn't block the rest
+    done++;
+    if (onDetails) await onDetails(p);
+    await backToList(page, listUrl, parsed.total);
   }
   return parsed;
 }
@@ -166,28 +186,50 @@ async function main() {
         const { data: old } = await db.from("places").select("place_key, details_at, phone, website, address, lat, lng").eq("user_id", l.user_id);
         const prev = new Map((old || []).map(r => [r.place_key, r]));
         const fresh = r => r?.details_at && now - Date.parse(r.details_at) < DETAILS_MAX_AGE_DAYS * 864e5;
-        const parsed = await readOne(page, l.list_url, p => !fresh(prev.get(placeKey(p.name))));
-        if (!parsed.places.length) throw new Error("No places could be read from the list. Check that the link is a shared list.");
-        const stamp = new Date().toISOString();
-        const rows = parsed.places.map((p, i) => {
+        let stamp = null, complete = false;
+        const rowFor = (p, i) => {
           const key = placeKey(p.name), o = prev.get(key) || {};
           return {
-            user_id: l.user_id, place_key: key, name: p.name, type: p.type, rating: p.rating, reviews: p.reviews,
+            user_id: l.user_id, place_key: key, name: p.name, type: p.type, rating: p.rating, reviews: p.reviews ?? o.reviews ?? null,
             price: p.price, google_note: p.note, google_tags: p.tags, position: i, last_seen: stamp,
-            phone: p.details_at ? p.phone : o.phone ?? null, website: p.details_at ? p.website : o.website ?? null,
-            address: p.details_at ? p.address : o.address ?? null, lat: p.lat ?? o.lat ?? null, lng: p.lng ?? o.lng ?? null,
+            phone: p.details_at ? p.phone ?? null : o.phone ?? null, website: p.details_at ? p.website ?? null : o.website ?? null,
+            address: p.details_at ? p.address ?? null : o.address ?? null, lat: p.lat ?? o.lat ?? null, lng: p.lng ?? o.lng ?? null,
             details_at: p.details_at ?? o.details_at ?? null,
           };
+        };
+        const parsed = await readOne(page, l.list_url, p => !fresh(prev.get(placeKey(p.name))), {
+          deadline: startedAt + RUN_BUDGET_MS,
+          // save the list right away so the app shows it within a minute
+          onList: async parsed => {
+            if (!parsed.places.length) throw new Error("No places could be read from the list. Check that the link is a shared list.");
+            stamp = new Date().toISOString();
+            const rows = parsed.places.map(rowFor);
+            const { error: e1 } = await db.from("places").upsert(rows, { onConflict: "user_id,place_key" });
+            if (e1) throw e1;
+            complete = !parsed.total || parsed.places.length >= parsed.total;
+            if (complete) await db.from("places").delete().eq("user_id", l.user_id).lt("last_seen", stamp);
+            await db.from("lists").update({
+              synced_at: stamp, attempted_at: stamp, list_name: parsed.listName, total: parsed.total,
+              status: complete ? "ok" : `partial: read ${parsed.places.length} of ${parsed.total}`,
+            }).eq("user_id", l.user_id);
+            log(`  saved ${rows.length} places`);
+          },
+          // then fill in phone, website and address place by place
+          onDetails: async p => {
+            const i = parsed?.places?.indexOf(p) ?? 0;
+            const { error: e2 } = await db.from("places").update({
+              phone: p.phone ?? null, website: p.website ?? null, address: p.address ?? null,
+              lat: p.lat ?? null, lng: p.lng ?? null, details_at: p.details_at,
+            }).eq("user_id", l.user_id).eq("place_key", placeKey(p.name));
+            if (e2) log(`  could not save details for ${p.name}: ${e2.message}`);
+          },
         });
-        const { error: e1 } = await db.from("places").upsert(rows, { onConflict: "user_id,place_key" });
-        if (e1) throw e1;
-        const complete = !parsed.total || parsed.places.length >= parsed.total;
-        if (complete) await db.from("places").delete().eq("user_id", l.user_id).lt("last_seen", stamp);
-        await db.from("lists").update({
-          synced_at: stamp, attempted_at: stamp, list_name: parsed.listName, total: parsed.total,
-          status: complete ? "ok" : `partial: read ${parsed.places.length} of ${parsed.total}`,
-        }).eq("user_id", l.user_id);
-        log(`  saved ${rows.length} places`);
+        // more details left: ask for another run (the database trigger starts it)
+        if (parsed.detailsLeft) {
+          await db.from("lists").update({ refresh_requested_at: new Date(Date.now() + 1000).toISOString() }).eq("user_id", l.user_id);
+          log(`  asked for another run to finish ${parsed.detailsLeft} places`);
+        }
+        log(`  done`);
       } catch (e) {
         log(`  failed: ${e.message}`);
         await db.from("lists").update({ status: `error: ${String(e.message).slice(0, 300)}`, attempted_at: new Date().toISOString() }).eq("user_id", l.user_id);
