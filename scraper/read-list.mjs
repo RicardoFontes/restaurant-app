@@ -38,37 +38,47 @@ async function panelText(page) {
   });
 }
 
-// Scroll the list panel until every place has loaded.
-async function loadWholeList(page, total) {
-  let last = -1, stable = 0;
-  const maxRounds = Math.min(600, 60 + (total || 100));
-  for (let i = 0; i < maxRounds && stable < 10; i++) {
-    const n = parseList(await panelText(page)).places.length;
-    if (total && n >= total) return;
-    if (n === last) stable++; else { stable = 0; last = n; }
-    if (i % 20 === 0) log(`  loading list: ${n} of ${total ?? "?"}`);
-    // Google loads more places only when the list is scrolled like a person would:
-    // scroll the list box to the bottom, bring the last item into view, and use the mouse wheel.
-    const box = await page.evaluate(() => {
-      const els = [...document.querySelectorAll('[role="main"] *')].filter(e => {
-        const s = getComputedStyle(e);
-        return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 40;
-      });
-      let best = null;
-      els.forEach(e => { e.scrollTop = e.scrollHeight; if (!best || e.scrollHeight > best.scrollHeight) best = e; });
-      if (!best) return null;
+// The scrollable box that holds the list (the tallest scrolling element in the side panel).
+async function listBox(page, scrollTo) {
+  return page.evaluate(to => {
+    const els = [...document.querySelectorAll('[role="main"] *')].filter(e => {
+      const s = getComputedStyle(e);
+      return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 40;
+    });
+    const best = els.sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+    if (!best) return null;
+    if (to === "top") best.scrollTop = 0;
+    if (to === "bottom") {
+      best.scrollTop = best.scrollHeight;
       const kids = best.querySelectorAll("button, a, [jsaction]");
       kids[kids.length - 1]?.scrollIntoView({ block: "end" });
-      const r = best.getBoundingClientRect();
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-    });
+    }
+    const r = best.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  }, scrollTo);
+}
+
+// Scroll the list panel until every place has loaded. Google may drop places that scrolled
+// out of view from the page, so places are collected as they appear.
+async function loadWholeList(page, total, seen = new Map()) {
+  const add = () => parseList(page._lastText).places.forEach(p => { if (!seen.has(p.name)) seen.set(p.name, p); });
+  let last = -1, stable = 0;
+  const maxRounds = Math.min(800, 80 + (total || 100));
+  for (let i = 0; i < maxRounds && stable < 12; i++) {
+    page._lastText = await panelText(page); add();
+    const n = seen.size;
+    if (total && n >= total) break;
+    if (n === last) stable++; else { stable = 0; last = n; }
+    if (i % 20 === 0) log(`  loading list: ${n} of ${total ?? "?"}`);
+    const box = await listBox(page, stable > 2 ? "bottom" : null);
     if (box) {
       await page.mouse.move(box.x, box.y);
-      await page.mouse.wheel(0, stable > 3 ? -400 : 3000); // nudge up and down when stuck
-      if (stable > 3) { await sleep(300); await page.mouse.wheel(0, 5000); }
+      if (stable > 3) { await page.mouse.wheel(0, -600); await sleep(400); }
+      await page.mouse.wheel(0, 1500);
     }
-    await sleep(stable > 3 ? 2000 : 1200);
+    await sleep(stable > 3 ? 1800 : 900);
   }
+  return [...seen.values()];
 }
 
 async function openList(page, url) {
@@ -79,27 +89,40 @@ async function openList(page, url) {
     await page.goto(u.toString(), { waitUntil: "domcontentloaded", timeout: 60000 });
     await passConsent(page);
   }
-  // wait for the list header ("N places")
-  for (let i = 0; i < 45; i++) {
-    const t = await panelText(page);
-    if (/\d+\s+places?\b/i.test(t) && parseList(t).places.length) break;
-    await sleep(1000);
-  }
-  let parsed = parseList(await panelText(page));
+  await waitForList(page);
+  const parsed = parseList(await panelText(page));
   if (parsed.total && parsed.places.length < parsed.total) {
-    await loadWholeList(page, parsed.total);
-    parsed = parseList(await panelText(page));
+    const seen = new Map(parsed.places.map(p => [p.name, p]));
+    parsed.places = await loadWholeList(page, parsed.total, seen);
   }
   return parsed;
 }
 
+// Find a place in the list by scrolling down from the top, and click it.
+async function clickInList(page, name) {
+  const main = page.locator('[role="main"]').first();
+  await listBox(page, "top");
+  await sleep(500);
+  for (let i = 0; i < 300; i++) {
+    for (const el of await main.getByText(name, { exact: true }).all()) {
+      if (await el.isVisible().catch(() => false)) {
+        await el.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+        await el.click({ timeout: 10000 });
+        return;
+      }
+    }
+    const box = await listBox(page, null);
+    if (!box) break;
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.wheel(0, 1200);
+    await sleep(700);
+  }
+  throw new Error("place not found in the list");
+}
+
 // Click a place in the list and read phone, website, address and coordinates.
 async function readDetails(page, name) {
-  const main = page.locator('[role="main"]').first();
-  let item = main.getByText(name, { exact: true }).first();
-  if (!(await item.count())) { await loadWholeList(page, 100000); item = main.getByText(name, { exact: true }).first(); }
-  await item.scrollIntoViewIfNeeded({ timeout: 10000 });
-  await item.click({ timeout: 10000 });
+  await clickInList(page, name);
   await page.waitForFunction(n => [...document.querySelectorAll("h1")].some(h => h.innerText.trim() === n), name, { timeout: 20000 });
   await sleep(1500);
   const d = await page.evaluate(() => {
@@ -142,7 +165,6 @@ async function backToList(page, listUrl, total) {
   await page.goto(listUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
   await passConsent(page);
   await waitForList(page);
-  if (total) await loadWholeList(page, total);
 }
 
 // Reads the list, then phone/website/address for places that need them.
@@ -157,15 +179,18 @@ async function readOne(page, url, needDetails, { onList, onDetails, deadline = I
   let done = 0;
   for (const p of todo) {
     if (Date.now() > deadline) { log(`  time is up; ${todo.length - done} places left for the next run`); parsed.detailsLeft = todo.length - done; break; }
+    let ok = false;
     try {
       const d = await readDetails(page, p.name);
+      ok = true;
       if (d.reviews == null) delete d.reviews;
       Object.assign(p, d);
       log(`  details: ${p.name}`);
     } catch (e) {
       log(`  could not read details for ${p.name}: ${e.message.split("\n")[0]}`);
     }
-    p.details_at = new Date().toISOString(); // also on failure, so one bad place doesn't block the rest
+    // set also on failure (dated so it is retried in a day), so one bad place doesn't block the rest
+    p.details_at = new Date(Date.now() - (ok ? 0 : (DETAILS_MAX_AGE_DAYS - 1) * 864e5)).toISOString();
     done++;
     if (onDetails) await onDetails(p);
     await backToList(page, listUrl, parsed.total);
