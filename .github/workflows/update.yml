@@ -62,7 +62,7 @@ jobs:
         if: ${{ inputs.test_url }}
         env:
           TEST_URL: ${{ inputs.test_url }}
-        run: node read-list.mjs --test "$TEST_URL" --dump
+        run: node read-list.mjs --test "$TEST_URL"
       - name: Update lists
         if: ${{ !inputs.test_url }}
         run: node read-list.mjs ${{ inputs.force && '--force' || '' }}

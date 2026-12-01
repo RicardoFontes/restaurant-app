@@ -59,3 +59,21 @@ export function parseList(raw) {
   });
   return { listName, total, places };
 }
+
+// Google sends the whole list as data ("entitylist/getlist"). Each place has its name, note,
+// coordinates and Google id (cid), even places with no rating yet.
+export function placesFromGetlist(body) {
+  const data = JSON.parse(String(body).replace(/^\)\]\}'\s*/, ""));
+  const root = data?.[0];
+  const items = Array.isArray(root?.[8]) ? root[8] : [];
+  const out = [];
+  for (const it of items) {
+    const name = it?.[2];
+    if (!name) continue;
+    const geo = it?.[1]?.[5] || [], ids = it?.[1]?.[6] || [];
+    let cid = null;
+    try { if (ids[1]) cid = BigInt.asUintN(64, BigInt(ids[1])).toString(); } catch {}
+    out.push({ name, note: it?.[3] || "", lat: geo[2] ?? null, lng: geo[3] ?? null, cid });
+  }
+  return { listName: root?.[4] || null, places: out };
+}

@@ -4,7 +4,7 @@
 //   node read-list.mjs --force    update every list now
 //   node read-list.mjs --test URL read one list and print it (no database needed)
 import { chromium } from "playwright";
-import { parseList, placeKey, coordsFromUrl } from "./parse.mjs";
+import { parseList, placeKey, coordsFromUrl, placesFromGetlist, tagsFromNote } from "./parse.mjs";
 
 const args = process.argv.slice(2);
 const TEST_URL = args[0] === "--test" ? args[1] : null;
@@ -82,20 +82,45 @@ async function loadWholeList(page, total, seen = new Map()) {
 }
 
 async function openList(page, url) {
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await passConsent(page);
-  if (!/[?&]hl=en/.test(page.url())) {
-    const u = new URL(page.url()); u.searchParams.set("hl", "en");
-    await page.goto(u.toString(), { waitUntil: "domcontentloaded", timeout: 60000 });
+  // Google sends the whole list as data; keep it (it has every place, even ones without a rating)
+  const lists = [];
+  const onResp = async r => {
+    if (!/\/maps\/preview\/entitylist\/getlist/.test(r.url())) return;
+    try { lists.push(placesFromGetlist(await r.text())); } catch (e) { log("  could not read list data: " + e.message); }
+  };
+  page.on("response", onResp);
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
     await passConsent(page);
+    if (!/[?&]hl=en/.test(page.url())) {
+      const u = new URL(page.url()); u.searchParams.set("hl", "en");
+      await page.goto(u.toString(), { waitUntil: "domcontentloaded", timeout: 60000 });
+      await passConsent(page);
+    }
+    await waitForList(page);
+    const parsed = parseList(await panelText(page));
+    const data = lists.sort((x, y) => y.places.length - x.places.length)[0];
+    const textOk = !parsed.total || parsed.places.length >= parsed.total;
+    if (!data?.places.length || (!textOk && data.places.length < (parsed.total || 0))) {
+      // no usable list data: scroll the list and read its text
+      if (!textOk) parsed.places = await loadWholeList(page, parsed.total, new Map(parsed.places.map(p => [p.name, p])));
+      if (data) log(`  list data had ${data.places.length} places`);
+    }
+    if (data?.places.length) {
+      // list data is complete; add rating and type from the list text where shown
+      const byName = new Map(parsed.places.map(p => [p.name, p]));
+      parsed.places = data.places.map(d => {
+        const t = byName.get(d.name) || {};
+        return { name: d.name, type: t.type ?? null, rating: t.rating ?? null, reviews: t.reviews ?? null, price: t.price ?? null,
+          note: d.note, tags: tagsFromNote(d.note), lat: d.lat, lng: d.lng, cid: d.cid };
+      });
+      parsed.listName = parsed.listName || data.listName;
+      parsed.total = Math.max(parsed.total || 0, data.places.length);
+    }
+    return parsed;
+  } finally {
+    page.off("response", onResp);
   }
-  await waitForList(page);
-  const parsed = parseList(await panelText(page));
-  if (parsed.total && parsed.places.length < parsed.total) {
-    const seen = new Map(parsed.places.map(p => [p.name, p]));
-    parsed.places = await loadWholeList(page, parsed.total, seen);
-  }
-  return parsed;
 }
 
 // Find a place in the list by scrolling down from the top, and click it.
@@ -122,11 +147,19 @@ async function clickInList(page, name) {
   throw new Error("place not found in the list");
 }
 
-// Click a place in the list and read phone, website, address and coordinates.
-async function readDetails(page, name) {
-  await clickInList(page, name);
-  await page.waitForFunction(n => [...document.querySelectorAll("h1")].some(h => h.innerText.trim() === n), name, { timeout: 20000 });
-  await sleep(1500);
+// Open a place's own page (by its Google id, or by clicking it in the list) and read
+// phone, website, address, rating, type and coordinates.
+async function readDetails(page, p) {
+  if (p.cid) {
+    await page.goto(`https://www.google.com/maps?cid=${p.cid}&hl=en`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await passConsent(page);
+    await page.waitForFunction(() => [...document.querySelectorAll("h1")].some(h => h.innerText.trim()), null, { timeout: 25000 });
+  } else {
+    await clickInList(page, p.name);
+    await page.waitForFunction(n => [...document.querySelectorAll("h1")].some(h => h.innerText.trim() === n), p.name, { timeout: 20000 });
+  }
+  await page.waitForSelector('button[data-item-id="address"]', { timeout: 6000 }).catch(() => {});
+  await sleep(800);
   const d = await page.evaluate(() => {
     const label = (sel, prefix) => {
       const el = document.querySelector(sel);
@@ -135,7 +168,11 @@ async function readDetails(page, name) {
     };
     const site = document.querySelector('a[data-item-id="authority"]') || document.querySelector('a[aria-label^="Website:"]');
     const rev = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute("aria-label")).find(a => /^[\d.,\s]+ reviews?$/i.test(a || ""));
+    const stars = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute("aria-label")).find(a => /^\d[.,]\d stars?\b/i.test(a || ""));
+    const cat = document.querySelector('button[jsaction*="category"]');
     return {
+      rating: stars ? parseFloat(stars.replace(",", ".")) : null,
+      type: cat?.innerText.trim() || null,
       reviews: rev ? parseInt(rev.replace(/[^\d]/g, ""), 10) : null,
       address: label('button[data-item-id="address"]', "Address:"),
       phone: label('button[data-item-id^="phone"]', "Phone:"),
@@ -143,7 +180,8 @@ async function readDetails(page, name) {
     };
   });
   const { lat, lng } = coordsFromUrl(page.url());
-  return { ...d, lat, lng };
+  for (const k of ["rating", "type", "reviews"]) if (d[k] == null) delete d[k];
+  return p.lat != null ? d : { ...d, lat, lng };
 }
 
 async function waitForList(page) {
@@ -183,9 +221,8 @@ async function readOne(page, url, needDetails, { onList, onDetails, deadline = I
     if (Date.now() > deadline) { log(`  time is up; ${todo.length - done} places left for the next run`); parsed.detailsLeft = todo.length - done; break; }
     let ok = false;
     try {
-      const d = await readDetails(page, p.name);
+      const d = await readDetails(page, p);
       ok = true;
-      if (d.reviews == null) delete d.reviews;
       Object.assign(p, d);
       log(`  details: ${p.name}`);
     } catch (e) {
@@ -195,7 +232,7 @@ async function readOne(page, url, needDetails, { onList, onDetails, deadline = I
     p.details_at = new Date(Date.now() - (ok ? 0 : (DETAILS_MAX_AGE_DAYS - 1) * 864e5)).toISOString();
     done++;
     if (onDetails) await onDetails(p);
-    await backToList(page, listUrl, parsed.total);
+    if (!todo.slice(done).every(x => x.cid)) await backToList(page, listUrl, parsed.total);
   }
   return parsed;
 }
@@ -241,15 +278,15 @@ async function main() {
       if (!due) continue;
       log(`Updating list for user ${l.user_id.slice(0, 8)}…`);
       try {
-        const { data: old } = await db.from("places").select("place_key, details_at, phone, website, address, lat, lng").eq("user_id", l.user_id);
+        const { data: old } = await db.from("places").select("place_key, details_at, phone, website, address, lat, lng, type, rating, reviews, price, maps_url").eq("user_id", l.user_id);
         const prev = new Map((old || []).map(r => [r.place_key, r]));
-        const fresh = r => r?.details_at && now - Date.parse(r.details_at) < DETAILS_MAX_AGE_DAYS * 864e5;
+        const fresh = r => r?.details_at && r.address && now - Date.parse(r.details_at) < DETAILS_MAX_AGE_DAYS * 864e5;
         let stamp = null, complete = false;
         const rowFor = (p, i) => {
           const key = placeKey(p.name), o = prev.get(key) || {};
           return {
-            user_id: l.user_id, place_key: key, name: p.name, type: p.type, rating: p.rating, reviews: p.reviews ?? o.reviews ?? null,
-            price: p.price, google_note: p.note, google_tags: p.tags, position: i, last_seen: stamp,
+            user_id: l.user_id, place_key: key, name: p.name, type: p.type ?? o.type ?? null, rating: p.rating ?? o.rating ?? null, reviews: p.reviews ?? o.reviews ?? null,
+            price: p.price ?? o.price ?? null, maps_url: p.cid ? `https://www.google.com/maps?cid=${p.cid}` : o.maps_url ?? null, google_note: p.note, google_tags: p.tags, position: i, last_seen: stamp,
             phone: p.details_at ? p.phone ?? null : o.phone ?? null, website: p.details_at ? p.website ?? null : o.website ?? null,
             address: p.details_at ? p.address ?? null : o.address ?? null, lat: p.lat ?? o.lat ?? null, lng: p.lng ?? o.lng ?? null,
             details_at: p.details_at ?? o.details_at ?? null,
@@ -277,6 +314,7 @@ async function main() {
             const { error: e2 } = await db.from("places").update({
               phone: p.phone ?? null, website: p.website ?? null, address: p.address ?? null,
               lat: p.lat ?? null, lng: p.lng ?? null, details_at: p.details_at,
+              ...(p.type ? { type: p.type } : {}), ...(p.rating != null ? { rating: p.rating } : {}), ...(p.reviews != null ? { reviews: p.reviews } : {}),
             }).eq("user_id", l.user_id).eq("place_key", placeKey(p.name));
             if (e2) log(`  could not save details for ${p.name}: ${e2.message}`);
           },
