@@ -213,6 +213,14 @@ async function backToList(page, listUrl, total) {
 async function readOne(page, url, needDetails, { onList, onDetails, deadline = Infinity } = {}) {
   const parsed = await openList(page, url);
   const listUrl = page.url();
+  // a list can hold two places with the same name (e.g. two branches): give repeats their own key
+  const used = new Set();
+  for (const p of parsed.places) {
+    let k = placeKey(p.name);
+    if (used.has(k)) k = `${k}-${(p.cid || String(used.size)).slice(-6)}`;
+    while (used.has(k)) k += "-2";
+    used.add(k); p.key = k;
+  }
   log(`List "${parsed.listName}": ${parsed.places.length} of ${parsed.total ?? "?"} places read`);
   if (onList) await onList(parsed);
   const todo = parsed.places.filter(needDetails);
@@ -283,7 +291,7 @@ async function main() {
         const fresh = r => r?.details_at && r.address && now - Date.parse(r.details_at) < DETAILS_MAX_AGE_DAYS * 864e5;
         let stamp = null, complete = false;
         const rowFor = (p, i) => {
-          const key = placeKey(p.name), o = prev.get(key) || {};
+          const key = p.key, o = prev.get(key) || {};
           return {
             user_id: l.user_id, place_key: key, name: p.name, type: p.type ?? o.type ?? null, rating: p.rating ?? o.rating ?? null, reviews: p.reviews ?? o.reviews ?? null,
             price: p.price ?? o.price ?? null, maps_url: p.cid ? `https://www.google.com/maps?cid=${p.cid}` : o.maps_url ?? null, google_note: p.note, google_tags: p.tags, position: i, last_seen: stamp,
@@ -292,7 +300,7 @@ async function main() {
             details_at: p.details_at ?? o.details_at ?? null,
           };
         };
-        const parsed = await readOne(page, l.list_url, p => !fresh(prev.get(placeKey(p.name))), {
+        const parsed = await readOne(page, l.list_url, p => !fresh(prev.get(p.key)), {
           deadline: startedAt + RUN_BUDGET_MS,
           // save the list right away so the app shows it within a minute
           onList: async parsed => {
@@ -315,7 +323,7 @@ async function main() {
               phone: p.phone ?? null, website: p.website ?? null, address: p.address ?? null,
               lat: p.lat ?? null, lng: p.lng ?? null, details_at: p.details_at,
               ...(p.type ? { type: p.type } : {}), ...(p.rating != null ? { rating: p.rating } : {}), ...(p.reviews != null ? { reviews: p.reviews } : {}),
-            }).eq("user_id", l.user_id).eq("place_key", placeKey(p.name));
+            }).eq("user_id", l.user_id).eq("place_key", p.key);
             if (e2) log(`  could not save details for ${p.name}: ${e2.message}`);
           },
         });
