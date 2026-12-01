@@ -148,3 +148,19 @@ form.edit .check input{accent-color:var(--accent);width:22px;height:22px}
   .act{flex:0 0 auto}
 }
 @media (prefers-reduced-motion:reduce){aside{transition:none}}
+
+/* list / map toggle */
+.seg{margin-left:auto;display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px;background:var(--surface);flex:0 0 auto}
+.seg button{border:none;background:none;border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:600;color:var(--muted);min-height:32px}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--surface)}
+.mapwrap{position:relative;height:calc(100vh - 210px);min-height:360px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--chip)}
+#map{position:absolute;inset:0}
+.locbtn{position:absolute;right:12px;bottom:24px;z-index:500;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--accent);font-size:22px;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.locbtn[aria-busy="true"]{opacity:.6}
+.leaflet-popup-content{font:14px/1.4 Inter,system-ui,sans-serif;margin:12px 14px}
+.leaflet-popup-content b{font-size:15px}
+.pop-sub{color:#5f6b61;margin:2px 0 8px}
+.pop-acts{display:flex;gap:12px;flex-wrap:wrap}
+.pop-acts a{color:#2f6b4f;font-weight:600;text-decoration:none}
+.me-dot{width:16px;height:16px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,115,232,.35)}
+@media (max-width:760px){.mapwrap{height:calc(100dvh - 300px);min-height:320px;border-radius:12px}}

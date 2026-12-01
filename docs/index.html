@@ -97,8 +97,16 @@
       <div class="toolbar">
         <span id="count"></span>
         <button id="clear" type="button" class="link" hidden>Clear filters</button>
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" id="viewList" aria-pressed="true">List</button>
+          <button type="button" id="viewMap" aria-pressed="false">Map</button>
+        </div>
       </div>
       <div class="list" id="list"></div>
+      <div class="mapwrap" id="mapWrap" hidden>
+        <div id="map"></div>
+        <button type="button" class="locbtn" id="locBtn" aria-label="Show my location" title="My location">◎</button>
+      </div>
     </main>
   </div>
 </div>

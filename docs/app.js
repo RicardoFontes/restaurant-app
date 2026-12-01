@@ -216,6 +216,8 @@
   function renderList(all){
     const el = $("#list");
     const rows = all.filter(p => matches(p));
+    lastRows = rows;
+    if (view === "map") drawMap(rows);
     const sk = $("#sort").value;
     rows.sort(sk==="rating" ? (a,b) => (b.rating||0)-(a.rating||0) : sk==="reviews" ? (a,b) => b.reviews-a.reviews : sk==="distance" ? (a,b) => (a.dist ?? 1e9)-(b.dist ?? 1e9) : sk==="name" ? (a,b) => a.name.localeCompare(b.name) : (a,b) => a.position-b.position);
     $("#count").textContent = all.length ? `${rows.length} of ${all.length} places` : "";
@@ -227,6 +229,61 @@
     if (!all.length){ el.innerHTML = `<div class="empty"><h2>Your restaurants are on their way</h2>The first read of your Google Maps list takes about 1–2 minutes. They'll appear here by themselves.</div>`; return; }
     if (!rows.length){ el.innerHTML = `<div class="empty"><h2>No matches</h2>Try removing a filter or a search word.</div>`; return; }
     el.innerHTML = rows.map(placeHtml).join("");
+  }
+
+  // ---------- map view ----------
+  let view = "list", lastRows = [], map = null, markers = null, meLayer = null, lastFit = "";
+  try { if (localStorage.getItem("view") === "map") view = "map"; } catch {}
+  const loadLeaflet = () => window.L ? Promise.resolve() : new Promise((ok, fail) => {
+    const css = document.createElement("link"); css.rel = "stylesheet";
+    css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"; document.head.appendChild(css);
+    const js = document.createElement("script"); js.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js";
+    js.onload = ok; js.onerror = fail; document.head.appendChild(js);
+  });
+  function setView(v){
+    view = v; try { localStorage.setItem("view", v); } catch {}
+    $("#viewList").setAttribute("aria-pressed", v === "list"); $("#viewMap").setAttribute("aria-pressed", v === "map");
+    $("#list").hidden = v === "map"; $("#mapWrap").hidden = v !== "map";
+    if (v === "map") loadLeaflet().then(() => drawMap(lastRows)).catch(() => { $("#mapWrap").innerHTML = '<div class="empty"><h2>The map could not load</h2>Check your connection and try again.</div>'; });
+  }
+  function popupHtml(p){
+    const dir = p.lat != null ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}%20${p.lat},${p.lng}` : "#";
+    const sub = [esc(p.type), p.rating ? `★ ${p.rating.toFixed(1)}` : "", p.dist != null ? fmtKm(p.dist) : ""].filter(Boolean).join(" · ");
+    return `<b>${esc(p.name)}</b><div class="pop-sub">${sub}</div><div class="pop-acts">` +
+      `<a href="${dir}" target="_blank" rel="noopener">Directions</a>` +
+      (p.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g, ""))}">Call</a>` : "") +
+      (p.website ? `<a href="${esc(p.website)}" target="_blank" rel="noopener">Website</a>` : "") + `</div>`;
+  }
+  function drawMap(rows){
+    if (!window.L) return;
+    if (!map){
+      map = L.map("map", { zoomControl: true }).setView([38.72, -9.14], 12);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+      markers = L.layerGroup().addTo(map);
+    }
+    setTimeout(() => map.invalidateSize(), 0);
+    markers.clearLayers();
+    const pts = rows.filter(p => p.lat != null && p.lng != null);
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#2f6b4f";
+    pts.forEach(p => L.circleMarker([p.lat, p.lng], { radius: 8, color: "#fff", weight: 2, fillColor: p.visited ? "#8a8f86" : accent, fillOpacity: .95 })
+      .bindPopup(popupHtml(p)).bindTooltip(p.name, { direction: "top", offset: [0, -6] }).addTo(markers));
+    showMe(false);
+    const key = pts.map(p => p.key).join(",") + (here ? `@${radiusKm}` : "");
+    if (key !== lastFit){
+      lastFit = key;
+      const b = L.latLngBounds(pts.map(p => [p.lat, p.lng]));
+      if (here) b.extend([here.lat, here.lng]);
+      if (b.isValid()) map.fitBounds(b, { padding: [30, 30], maxZoom: 16 });
+    }
+  }
+  function showMe(center){
+    if (!map || !here) return;
+    if (meLayer) meLayer.remove();
+    meLayer = L.layerGroup([
+      L.marker([here.lat, here.lng], { icon: L.divIcon({ className: "", html: '<div class="me-dot"></div>', iconSize: [16, 16] }), interactive: false, zIndexOffset: 1000 }),
+      L.circle([here.lat, here.lng], { radius: radiusKm * 1000, color: "#1a73e8", weight: 1, fillOpacity: .05, interactive: false }),
+    ]).addTo(map);
+    if (center) map.setView([here.lat, here.lng], Math.max(map.getZoom(), 14));
   }
   function render(){ const all = merged(); renderFilters(all); renderList(all); }
 
@@ -280,6 +337,20 @@
   // ---------- wiring ----------
   let t; $("#q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value.trim().toLowerCase(); render(); }, 120); });
   $("#sort").addEventListener("change", () => renderList(merged()));
+  $("#viewList").addEventListener("click", () => setView("list"));
+  $("#viewMap").addEventListener("click", () => setView("map"));
+  $("#locBtn").addEventListener("click", () => {
+    if (here) return showMe(true);
+    if (!navigator.geolocation) return;
+    $("#locBtn").setAttribute("aria-busy", "true");
+    navigator.geolocation.getCurrentPosition(pos => {
+      $("#locBtn").removeAttribute("aria-busy");
+      if (meLayer) meLayer.remove();
+      meLayer = L.marker([pos.coords.latitude, pos.coords.longitude], { icon: L.divIcon({ className: "", html: '<div class="me-dot"></div>', iconSize: [16, 16] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
+      map.setView([pos.coords.latitude, pos.coords.longitude], Math.max(map.getZoom(), 14));
+    }, () => { $("#locBtn").removeAttribute("aria-busy"); alert("Allow location access to see where you are."); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+  if (view === "map") setView("map");
   let ft; $("#fq").addEventListener("input", () => { clearTimeout(ft); ft = setTimeout(render, 120); });
   $("#fq").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
   const clearAll = () => { query = ""; $("#q").value = ""; $("#fq").value = ""; for (const k in sel) sel[k].clear(); minRating = null; render(); };
