@@ -57,7 +57,9 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(24px,6vw,34px);mar
 /* layout */
 .layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:28px;align-items:start;padding-top:8px}
 .toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--muted);font-size:13px;min-height:36px}
-aside{display:flex;flex-direction:column;gap:18px;position:sticky;top:150px}
+aside{display:flex;flex-direction:column;gap:18px;position:sticky;top:150px;max-height:calc(100vh - 160px);overflow-y:auto;overscroll-behavior:contain;padding-right:6px;scrollbar-width:thin}
+#fq{width:100%;font:inherit;font-size:16px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);-webkit-appearance:none;appearance:none}
+.fnone{color:var(--muted);font-size:13px;margin:0}
 .sheet-head,.sheet-foot{display:none}
 .fgroup h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px;font-weight:600}
 .chips{display:flex;flex-wrap:wrap;gap:8px}

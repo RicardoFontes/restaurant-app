@@ -149,7 +149,13 @@
       if (!counts.size || (k==="Visited" && !all.some(p => p.visited))) continue;
       const g = document.createElement("div"); g.className = "fgroup";
       g.innerHTML = `<h3>${labels[k]}</h3><div class="chips"></div>`;
-      [...counts.entries()].sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).forEach(([v,n]) => {
+      const alpha = k==="Type" || k==="Tags";
+      const fold = t => String(t).normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+      const fq = alpha ? fold($("#fq")?.value.trim() || "") : "";
+      const shown = [...counts.entries()].filter(([v]) => !fq || sel[k].has(v) || fold(v).includes(fq))
+        .sort((a,b) => alpha ? fold(a[0]).localeCompare(fold(b[0])) : b[1]-a[1] || a[0].localeCompare(b[0]));
+      if (!shown.length) g.querySelector(".chips").outerHTML = `<p class="fnone">No ${k==="Type" ? "types" : "tags"} match</p>`;
+      shown.forEach(([v,n]) => {
         const b = document.createElement("button"); b.className = "chip"; b.type = "button";
         const on = sel[k].has(v); b.setAttribute("aria-pressed", on);
         b.innerHTML = `${esc(v)}<span class="n">${n}</span>`;
@@ -274,7 +280,9 @@
   // ---------- wiring ----------
   let t; $("#q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value.trim().toLowerCase(); render(); }, 120); });
   $("#sort").addEventListener("change", () => renderList(merged()));
-  const clearAll = () => { query = ""; $("#q").value = ""; for (const k in sel) sel[k].clear(); minRating = null; render(); };
+  let ft; $("#fq").addEventListener("input", () => { clearTimeout(ft); ft = setTimeout(render, 120); });
+  $("#fq").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
+  const clearAll = () => { query = ""; $("#q").value = ""; $("#fq").value = ""; for (const k in sel) sel[k].clear(); minRating = null; render(); };
   $("#clear").addEventListener("click", clearAll);
   $("#clear2").addEventListener("click", () => { for (const k in sel) sel[k].clear(); minRating = null; render(); });
 
