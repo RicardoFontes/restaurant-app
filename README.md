@@ -34,3 +34,9 @@ The app asks for an update when it is opened and when "Update now" is pressed. A
 2. Supabase → SQL Editor → New query, run (with your token in place of the placeholder):
    `select vault.create_secret('PASTE_YOUR_GITHUB_TOKEN', 'github_token');`
 3. Supabase → SQL Editor → New query, paste `supabase/live-update.sql`, Run.
+
+## Daily update and keep-alive
+
+Run `supabase/daily-update.sql` once in the Supabase SQL Editor. Supabase then requests an update every day at 06:00 UTC, which starts the GitHub job. This keeps the free Supabase project active (free projects pause after about a week without use) and does not depend on GitHub's own schedule, which GitHub turns off in repositories with no commits for 60 days.
+
+The GitHub token stored in Supabase expires on the date you chose; GitHub emails you before that. Create a new one and run `select vault.update_secret((select id from vault.secrets where name = 'github_token'), 'NEW_TOKEN');`
